@@ -1,0 +1,45 @@
+name: publish-pypi
+
+# Builds the tagged release and publishes it to PyPI as vox-core. release-please.yml
+# starts it with the new tag; run it by hand to republish a tag.
+#
+# PyPI's trusted publisher for vox-core names this repo and this file name, so keep
+# the name. No token: uv gets a short-lived one from PyPI through OIDC.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, e.g. v0.3.0
+        required: true
+        type: string
+
+concurrency:
+  group: publish-pypi-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: false
+          python-version: "3.13"
+      - run: uv build --no-sources
+      # The wheel must carry the tag's version, or PyPI gets the wrong release.
+      - env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          ls dist/
+          ls dist/ | grep -F -- "-${TAG#v}-py3-none-any.whl"
+      - run: uv publish

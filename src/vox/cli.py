@@ -17,4 +17,4 @@ def main() -> None:
 @app.command(name="version")
 def show_version() -> None:
     """Print the installed version."""
-    console.print(version("vox"))
+    console.print(version("vox-core"))

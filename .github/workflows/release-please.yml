@@ -1,0 +1,40 @@
+name: release-please
+
+# Conventional commits on main become a release PR. Merging that PR runs this again,
+# which tags the release and starts publish-pypi.yml.
+#
+# The release PR is opened with GITHUB_TOKEN, which starts no workflows, so its
+# required checks never run: close and reopen it as a user, then merge it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  # To start publish-pypi.yml: a release made with GITHUB_TOKEN fires no `release`
+  # event, but a workflow_dispatch from it does run.
+  actions: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      - if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh workflow run publish-pypi.yml -f tag="$TAG"

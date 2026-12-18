@@ -11,6 +11,10 @@ Local voice dictation: capture speech, transcribe it on the machine, type the te
 
 Set up once with `just sync` and `just install-hooks`. `just check` is the gate. The CLI always runs as `uv run vox <cmd>`; `uv run vox --help` lists the commands.
 
+## Releasing
+
+release-please turns Conventional Commits on main into a release PR; merging it tags the release, and `publish-pypi.yml` publishes it to PyPI as `vox-core` (the import package and CLI are `vox`). The release PR is opened with `GITHUB_TOKEN`, so its checks never start: close and reopen it as a user, then merge. Versions are semver (`1.0.0-alpha.1`, never `1.0.0a1`). To force a version, set `"release-as"` in `release-please-config.json`, and remove it once that tag exists. See the handbook's `python-standard.md`, "Releasing with release-please".
+
 ## Agent skills
 
 ### Issue tracker
