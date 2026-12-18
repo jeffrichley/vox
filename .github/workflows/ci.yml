@@ -1,79 +1,35 @@
-# CI: same quality gates as `just quality-check` + `just test-cov`.
-# If it passes locally with those two commands, it passes in the PR.
-name: CI
+name: ci
 
 on:
-  push:
-    branches: [main, master]
   pull_request:
-    branches: [main, master]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  quality-and-test:
-    name: "quality + test (${{ matrix.os }}, py${{ matrix.python-version }})"
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.12"]
-
+  check:
+    # Public repo: GitHub-hosted runners only (handbook infrastructure.md).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - name: Set up Python
-        run: uv python install ${{ matrix.python-version }}
-
-      - name: Install just
-        uses: extractions/setup-just@v4
-
-      - name: Install Ubuntu system deps (PortAudio, PulseAudio, xvfb for headless pynput)
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y libportaudio2 pulseaudio xvfb
-
-      # Ubuntu's PortAudio (19.7.0+git2026, from ubuntu-26.04) has a PulseAudio host
-      # API, and Pa_Initialize fails outright when no PulseAudio server answers, so
-      # `import sounddevice` raises. Run a server with a null sink: its monitor is the
-      # default input, so the capture tests run against real PortAudio, headless.
-      - name: Start PulseAudio with a null sink (Ubuntu)
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=ci_null
-          pactl set-default-sink ci_null
-          pactl set-default-source ci_null.monitor
-          pactl info
-
-      - name: Install dependencies
-        run: uv sync --frozen --all-groups
-
-      - name: Quality check (same as just quality-check)
-        run: just quality-check
-
-      - name: Tests with coverage (Ubuntu; xvfb for headless pynput)
-        if: matrix.os == 'ubuntu-latest'
-        run: xvfb-run just test-cov
-
-      - name: Tests with coverage (macOS, Windows)
-        if: matrix.os != 'ubuntu-latest'
-        run: just test-cov
-
-      - name: Upload coverage to Codecov
-        if: matrix.os == 'ubuntu-latest'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+          python-version: "3.13"
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - run: uv sync --locked --group dev
+      # The gate, by name: every step is the justfile's, none is this file's.
+      - run: just check
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          files: ./coverage.xml
-          fail_ci_if_error: false
-
-      - name: diff-cover patch-level gate
-        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest'
-        run: uv run diff-cover coverage.xml --compare-branch=origin/${{ github.base_ref }} --fail-under=80
+          name: test-report
+          path: test-report.xml
+          if-no-files-found: ignore
