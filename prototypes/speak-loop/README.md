@@ -29,7 +29,7 @@ For [Prototype Claude Code speaking through vox](https://github.com/jeffrichley/
 
 | Option of `daemon.py` | |
 |---|---|
-| `--voice alba` | a stock voice, a `.wav` to clone, or a saved `.safetensors` voice |
+| `--voice anna` | a stock voice, a `.wav` to clone, or a saved `.safetensors` voice |
 | `--no-open-mic` | don't open the mic after a Question |
 | `--pause 1.5` | how long a silence ends your answer |
 

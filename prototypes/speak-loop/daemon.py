@@ -464,7 +464,7 @@ def main() -> None:
     rec = load_model()
     if "bench" in sys.argv:
         return bench(rec)
-    d = Daemon(rec, Voice(option("--voice", "alba"), option("--model", "english"), vox.HOME))
+    d = Daemon(rec, Voice(option("--voice", "anna"), option("--model", "english"), vox.HOME))
     d.voice.play("", then=GOT_IT)
     try:
         listen(d, d.work, __doc__.split("\n\n")[1])

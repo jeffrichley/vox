@@ -53,7 +53,7 @@ GOT_IT = np.concatenate([tone(990), tone(660)])
 class Voice:
     """voice: a stock name, a .wav to clone, or a saved .safetensors voice."""
 
-    def __init__(self, voice: str = "alba", model: str = "english", keep: Path = CACHE) -> None:
+    def __init__(self, voice: str = "anna", model: str = "english", keep: Path = CACHE) -> None:
         exe = program()
         if voice.lower().endswith((".wav", ".mp3", ".flac")):  # clone once, then reuse the saved voice
             src = Path(voice).expanduser()
