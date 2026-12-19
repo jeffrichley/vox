@@ -27,3 +27,7 @@ _Avoid_: Session, chat, call
 **Barge-in**:
 The person starting to speak during a **Voice reply**, which cuts the reply off.
 _Avoid_: Interrupt (as the term)
+
+**Inbox**:
+Where **Dictations** addressed to one agent wait until that agent next picks them up, so the person can speak to an agent at any time, even while it is working.
+_Avoid_: Queue, mailbox
