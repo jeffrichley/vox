@@ -9,11 +9,15 @@ One cycle of capturing speech, transcribing it, and delivering the resulting tex
 _Avoid_: Recording, transcription (for the whole cycle)
 
 **Engine**:
-The cross-platform library that performs **Dictation**; every **Surface** is built on it.
+The cross-platform library that performs **Dictation**; the **Daemon** runs it for every **Surface**.
 _Avoid_: Core, backend, SDK
 
+**Daemon**:
+The one background process per person that runs the **Engine** and alone holds the microphone; every **Surface** talks to it.
+_Avoid_: Server, service, backend
+
 **Surface**:
-Anything a person or an agent uses vox through, built on the **Engine**: the CLI, the desktop app, the agent interface.
+Anything a person or an agent uses vox through, by talking to the **Daemon**: the CLI, the desktop app, the agent interface.
 _Avoid_: Frontend, client, UI (for the general idea)
 
 **Voice reply**:
