@@ -21,6 +21,22 @@ macOS asks for Microphone, Input Monitoring and Accessibility for your terminal 
 
 Pressing any other key while holding cancels.
 
+Pressing a key while vox speaks cuts it off.
+
+## Claude talks back
+
+For [Prototype Claude Code speaking through vox](https://github.com/jeffrichley/vox/issues/104). Claude speaks its Questions, and short updates when long work is done or it is stuck. After a Question the mic opens by itself: two rising tones mean talk, two falling tones mean it stopped listening. Stop talking for 1.5 s to send.
+
+| Option of `daemon.py` | |
+|---|---|
+| `--voice alba` | a stock voice, a `.wav` to clone, or a saved `.safetensors` voice |
+| `--no-open-mic` | don't open the mic after a Question |
+| `--pause 1.5` | how long a silence ends your answer |
+
+`./voices.py` plays the stock voices so you can pick one. `plugin/bin/vox mute` and `unmute` stop and resume speaking. `plugin/bin/vox stats` lists everything that was spoken.
+
+Voice: [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai (MIT code, CC BY 4.0 model). Cloning needs its terms accepted on Hugging Face. A cloned voice is saved in `~/.vox-prototype-wipe-me/voices`, never in this repo.
+
 Try: "Ask me by voice what to name the function, and keep working on the tests meanwhile."
 
 `plugin/bin/vox stats` shows your latency and how many Dictations you made each day.
