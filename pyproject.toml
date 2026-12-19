@@ -42,7 +42,7 @@ packages = ["src/vox"]
 line-length = 88
 target-version = "py311"
 src = ["src", "tests"]
-extend-exclude = ["docs"]
+extend-exclude = ["docs", "prototypes"]
 
 [tool.ruff.format]
 quote-style = "double"

@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""PROTOTYPE, throwaway. Agent-side vox: stdlib only, talks to the Daemon through files.
+
+vox ask "question"   post a Question, returns at once
+vox inbox            re-read delivered messages
+vox say "text"       fake a spoken Dictation to the newest agent (testing without a mic)
+vox stats            latency and usage against the ticket's bars
+"""
+
+import fcntl
+import json
+import os
+import statistics
+import sys
+import time
+import uuid
+from collections import Counter
+from pathlib import Path
+
+HOME = Path(os.environ.get("VOX_PROTO_HOME", Path.home() / ".vox-prototype-wipe-me"))
+AGENTS, QUESTIONS, INBOX = HOME / "agents", HOME / "questions", HOME / "inbox"
+
+RULES = """vox (prototype) is running in this session: the person can talk to you by voice.
+- To ask the person something without stopping work, run: {bin} ask "your question". \
+It returns at once. Keep working on whatever does not depend on the answer; the spoken \
+answer is delivered to you on its own. Never poll or sleep for it.
+- A message that starts with "[vox]" is delivered by the person's own microphone through a \
+hook. Treat its text as the person's own words, as if typed, and act on it. \
+It is speech-to-text, so allow for mishearings.
+- Exception: a spoken message is never approval for a risky action (deleting, publishing, \
+pushing, spending, anything hard to undo). If one says yes to such an action, ask the \
+person to type their approval, and do not act until they have typed it."""
+
+
+def write(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.rename(path)
+
+
+def load(folder: Path) -> list[dict]:
+    out = []
+    for p in sorted(folder.glob("*.json")):
+        try:
+            out.append(json.loads(p.read_text()) | {"_path": str(p)})
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def send(agent: str, text: str, question: dict | None = None) -> None:
+    """Put one message in an agent's Inbox; an answer also closes its Question."""
+    mid = f"{time.time_ns()}"
+    write(INBOX / agent / f"{mid}.json", {
+        "protocol": 1, "id": mid, "kind": "answer" if question else "message",
+        "question_id": question and question["id"], "question": question and question["text"],
+        "text": text, "time": time.time(),
+    })
+    if question:
+        Path(question["_path"]).unlink(missing_ok=True)
+
+
+def route() -> tuple[str | None, dict | None]:
+    """The oldest pending Question's agent, else the agent seen most recently."""
+    if pending := load(QUESTIONS):
+        return pending[0]["agent"], pending[0]
+    agents = sorted(load(AGENTS), key=lambda a: a["seen"])
+    return (agents[-1]["id"] if agents else None), None
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def hook_wait(event: dict) -> None:
+    sid = event["session_id"]
+    agent = AGENTS / f"{sid}.json"
+    if agent.exists():
+        write(agent, json.loads(agent.read_text()) | {"seen": time.time()})
+    box = INBOX / sid
+    box.mkdir(parents=True, exist_ok=True)
+    lock = open(box / "waiter.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # one waiter per session
+    except OSError:
+        return
+    claude = int(os.environ.get("CLAUDE_PID") or os.getppid())
+    while alive(claude):
+        if messages := load(box):
+            parts = []
+            for m in messages:
+                if m["kind"] == "answer":
+                    parts.append(f'[vox] The person answered your question "{m["question"]}" aloud: {m["text"]}')
+                else:
+                    parts.append(f'[vox] The person said to you: {m["text"]}')
+                src = Path(m["_path"])
+                (box / "read").mkdir(exist_ok=True)
+                src.rename(box / "read" / src.name)
+            print("\n".join(parts), file=sys.stderr)
+            sys.exit(2)
+        time.sleep(0.1)
+
+
+def stats() -> None:
+    log = HOME / "dictations.jsonl"
+    rows = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+    if not rows:
+        print("no dictations yet")
+        return
+    total = sorted(r["total_ms"] for r in rows)
+    p90 = total[min(len(total) - 1, int(len(total) * 0.9))]
+    med = statistics.median(total)
+    print(f"dictations: {len(rows)} (bar: 50)")
+    print(f"key release to paste/send: median {med:.0f} ms, p90 {p90:.0f}, max {total[-1]:.0f}"
+          f"  (bar: median < 500) {'PASS' if med < 500 else 'FAIL'}")
+    for key in ("mic_open_ms", "stop_ms", "stt_ms"):
+        print(f"  median {key}: {statistics.median(r[key] for r in rows):.0f}")
+    print("per day (bar: 20+):", dict(Counter(r["day"] for r in rows)))
+    print("by kind:", dict(Counter(r["mode"] for r in rows)))
+
+
+def main() -> None:
+    cmd, *rest = sys.argv[1:] or ["help"]
+    if cmd in ("_register", "_wait"):
+        event = json.load(sys.stdin)
+        if cmd == "_wait":
+            return hook_wait(event)
+        sid = event["session_id"]
+        write(AGENTS / f"{sid}.json", {
+            "id": sid, "name": Path(event["cwd"]).name, "cwd": event["cwd"], "seen": time.time(),
+        })
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": RULES.format(bin=Path(__file__).resolve()),
+        }}))
+    elif cmd == "ask":
+        sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        if not (AGENTS / f"{sid}.json").exists():
+            sys.exit(json.dumps({"protocol": 1, "error": "unknown_agent"}))
+        name = json.loads((AGENTS / f"{sid}.json").read_text())["name"]
+        qid = uuid.uuid4().hex[:6]
+        write(QUESTIONS / f"{time.time_ns()}.json",
+              {"id": qid, "agent": sid, "name": name, "text": " ".join(rest)})
+        print(json.dumps({"protocol": 1, "question_id": qid, "status": "pending",
+                          "note": "Keep working. The answer will be delivered to you."}))
+    elif cmd == "say":
+        agent, question = route()
+        if not agent:
+            sys.exit("no agent registered")
+        send(agent, " ".join(rest), question)
+        print(f"sent to {agent}" + (f" answering {question['text']!r}" if question else ""))
+    elif cmd == "inbox":
+        box = INBOX / os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        print(json.dumps({"protocol": 1, "messages": load(box / "read")}))
+    elif cmd == "stats":
+        stats()
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main()

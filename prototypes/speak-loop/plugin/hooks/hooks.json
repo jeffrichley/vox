@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [
+        {"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vox\" _register"},
+        {"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vox\" _wait", "asyncRewake": true, "timeout": 86400}
+      ]}
+    ],
+    "PostToolUse": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vox\" _wait", "asyncRewake": true, "timeout": 86400}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vox\" _wait", "asyncRewake": true, "timeout": 86400}]}
+    ]
+  }
+}
