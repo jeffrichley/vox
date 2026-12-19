@@ -27,4 +27,4 @@ Try: "Ask me by voice what to name the function, and keep working on the tests m
 
 ## The drill
 
-`./drill.py` walks you through 33 Dictations, short to very long, and scores speed, wrong words and developer terms. Quit `daemon.py` first: both listen to the same keys. Ctrl-C stops it, and running it again resumes. `./drill.py report` shows the numbers. What it heard is kept in `~/.vox-prototype-wipe-me/drill`; `--save-audio` keeps the recordings there too, to try other speech models on the same voice.
+`./drill.py` walks you through 33 Dictations, short to very long, and scores speed, wrong words and developer terms. Quit `daemon.py` first: both listen to the same keys. Ctrl-C stops it, and running it again resumes. `./drill.py report` shows the numbers. `--quick` is a 4-minute version, `--mic MacBook` picks a mic by name (also for `daemon.py`), and `--run NAME` keeps a separate try. What it heard is kept in `~/.vox-prototype-wipe-me/drill`; `--save-audio` keeps the recordings there too, to try other speech models on the same voice.

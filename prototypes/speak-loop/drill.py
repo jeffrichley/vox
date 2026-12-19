@@ -7,6 +7,9 @@
 
 ./drill.py               run it; stop any time with Ctrl-C and it resumes where you left off
 ./drill.py --save-audio  also keep the recordings, on this Mac only, to compare models later
+./drill.py --quick       only the 18 short and medium lines, about 4 minutes
+./drill.py --mic MacBook use a mic by part of its name, whatever the Mac's default is
+./drill.py --run NAME    a separate try, for example another mic
 ./drill.py report        the numbers so far
 
 Quit daemon.py first: both listen to the same keys.
@@ -29,7 +32,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 import daemon as dm
 from daemon import DIM, GREEN, OFF, RED, YELLOW
 
-OUT = dm.vox.HOME / "drill"
+# --run NAME keeps a second try apart from the first
+RUN = sys.argv[sys.argv.index("--run") + 1] if "--run" in sys.argv else ""
+OUT = dm.vox.HOME / ("drill" + (f"-{RUN}" if RUN else ""))
 LOG = OUT / "drill.jsonl"
 
 # {braces} mark the terms that are scored on their own.
@@ -116,6 +121,7 @@ def rows() -> list[dict]:
 
 class Drill(dm.Daemon):
     save = False
+    kinds = (*READ, "question")
 
     def record(self) -> tuple[np.ndarray, float] | None:
         """Wait for one held-key Dictation. None if it was cancelled or too short."""
@@ -127,8 +133,7 @@ class Drill(dm.Daemon):
                 self.close_mic()
                 return None
             elif self.stream:
-                frames, self.frames = self.frames, []
-                audio = np.concatenate(frames) if frames else np.zeros(0, np.float32)
+                audio = self.tail()
                 return (audio, at) if len(audio) > dm.RATE * 0.3 and audio.any() else None
 
     def run(self) -> None:
@@ -141,14 +146,19 @@ class Drill(dm.Daemon):
 
     def steps(self) -> None:
         done = {r["id"] for r in rows()}
-        todo = [i for i in ITEMS if i["id"] not in done]
+        chosen = [i for i in ITEMS if i["kind"] in self.kinds]
+        todo = [i for i in chosen if i["id"] not in done]
         n = 0
         while n < len(todo):
             item = todo[n]
             asking = item["kind"] == "question"
             plain = item["text"].replace("{", "").replace("}", "")
-            print(f"\n{DIM}{len(ITEMS) - len(todo) + n + 1}/{len(ITEMS)} {item['kind']}{OFF}  "
-                  f"{YELLOW}{'Answer in a few sentences: ' if asking else 'Read: '}{OFF}{plain}")
+            count = f"\n{DIM}{len(chosen) - len(todo) + n + 1}/{len(chosen)} {item['kind']}{OFF}  "
+            if asking:
+                print(f"{count}{RED}QUESTION, DON'T READ IT ALOUD{OFF}\n  {plain}\n"
+                      f"  {RED}Hold the key and say YOUR ANSWER, a few sentences.{OFF}")
+            else:
+                print(f"{count}{YELLOW}Read aloud:{OFF} {plain}")
             while not self.events.empty():
                 self.events.get()
             got = self.record()
@@ -167,7 +177,7 @@ class Drill(dm.Daemon):
                 "id": item["id"], "kind": item["kind"], "audio_s": round(len(audio) / dm.RATE, 2),
                 "stt_ms": round((ready - t) * 1000, 1), "total_ms": round(total, 1),
                 "mic_open_ms": round(self.mic_open_ms, 1), "heard": heard,
-                "mic": sd.query_devices(kind="input")["name"],
+                "mic": sd.query_devices(dm.MIC, "input")["name"],
             }
             if asking:
                 fix = input("Enter = all correct, r = redo, or type what you said: ").strip()
@@ -228,6 +238,8 @@ def main() -> None:
     print("loading the speech model...")
     d = Drill(dm.load_model())
     d.save = "--save-audio" in sys.argv
+    if "--quick" in sys.argv:
+        d.kinds = ("short", "medium")
     dm.listen(d, d.run, "Hold right Command, read or answer out loud, let go. Talk the way you normally do.")
 
 

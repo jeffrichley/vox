@@ -36,6 +36,8 @@ CACHE = Path.home() / "Library/Caches/vox-prototype"
 MODEL = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
 URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{MODEL}.tar.bz2"
 RATE = 16000
+# --mic NAME picks a mic by part of its name; otherwise the Mac's default
+MIC = sys.argv[sys.argv.index("--mic") + 1] if "--mic" in sys.argv else None
 R_CMD, R_OPT = 54, 61  # macOS key codes
 # Device-specific modifier bits: which physical key is down, not just "a Command key".
 BITS = {R_CMD: 0x10, R_OPT: 0x40}
@@ -149,14 +151,33 @@ class Daemon:
                 print(f"{RED}{type(e).__name__}: {e}{OFF}")
 
     def start(self, at: float) -> None:
+        try:
+            self.open_mic(at)
+        except sd.PortAudioError:  # the mic changed or the Mac slept: look again, once
+            self.stream = None
+            sd._terminate()
+            sd._initialize()
+            self.open_mic(at)
+
+    def open_mic(self, at: float) -> None:
         self.frames = []
+        hearing = False
+
+        def on_audio(data: np.ndarray, *_: object) -> None:
+            nonlocal hearing
+            self.frames.append(data[:, 0].copy())
+            if not hearing and data.any():  # a Bluetooth mic sends pure zeros at first
+                hearing = True
+                print(f"\r{GREEN}● talk now{OFF}   ", end="", flush=True)
+
         self.stream = sd.InputStream(
+            device=MIC,
             samplerate=RATE, channels=1, dtype="float32", latency="low", blocksize=160,
-            callback=lambda data, *_: self.frames.append(data[:, 0].copy()),
+            callback=on_audio,
         )
         self.stream.start()
         self.mic_open_ms = (time.perf_counter() - at) * 1000
-        print(f"{RED}● listening{OFF}", end="", flush=True)
+        print(f"{RED}○ mic opening{OFF}", end="", flush=True)
 
     def close_mic(self) -> None:
         if self.stream:
@@ -164,9 +185,28 @@ class Daemon:
             self.stream.close()
             self.stream = None
 
+    def tail(self) -> np.ndarray:
+        """Everything said so far, plus the end of the last word.
+
+        The mic runs behind the voice (Bluetooth most), so audio is still arriving at key
+        release. Keep going until 80 ms of quiet, 400 ms at most.
+        """
+        limit = time.perf_counter() + 0.4
+        while True:
+            audio = np.concatenate(self.frames) if self.frames else np.zeros(0, np.float32)
+            n = len(audio) // 160
+            if n:
+                level = np.sqrt((audio[: n * 160].reshape(-1, 160) ** 2).mean(axis=1))
+                if (level[-8:] < 0.1 * np.percentile(level, 95)).all():
+                    break
+            if time.perf_counter() > limit:
+                break
+            time.sleep(0.01)
+        self.frames = []
+        return audio
+
     def finish(self, released: float, used: frozenset[int]) -> None:
-        frames, self.frames = self.frames, []  # what was said; later audio is dropped
-        audio = np.concatenate(frames) if frames else np.zeros(0, np.float32)
+        audio = self.tail()
         t_stop = time.perf_counter()
         if len(audio) < RATE * 0.3:
             print(f"\r{DIM}too short, ignored{OFF}")
@@ -289,7 +329,7 @@ def listen(d: Daemon, work, intro: str) -> None:
     d.close_mic()
     print(f"\rmic warmed up in {d.mic_open_ms:.0f} ms")
     print(intro)
-    print(f"mic: {sd.query_devices(kind='input')['name']}   Ctrl-C quits\n{GREEN}ready{OFF}")
+    print(f"mic: {sd.query_devices(MIC, 'input')['name']}   Ctrl-C quits\n{GREEN}ready{OFF}")
     threading.Thread(target=work, daemon=True).start()
     try:
         while True:
