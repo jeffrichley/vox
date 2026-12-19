@@ -1,0 +1,213 @@
+{
+ "human": {
+  "librispeech-clean": {
+   "clips": 300,
+   "words": 6120,
+   "base": 1.9,
+   "pro": 1.63,
+   "mini": 1.63,
+   "pro_minus_base_ci95": [
+    -0.46,
+    -0.1
+   ],
+   "mini_minus_base_ci95": [
+    -0.46,
+    -0.08
+   ]
+  },
+  "ami-ihm": {
+   "clips": 300,
+   "words": 3584,
+   "base": 11.77,
+   "pro": 9.43,
+   "mini": 10.69,
+   "pro_minus_base_ci95": [
+    -4.0,
+    -1.1
+   ],
+   "mini_minus_base_ci95": [
+    -2.46,
+    0.11
+   ]
+  },
+  "fleurs-en": {
+   "clips": 250,
+   "words": 5317,
+   "base": 6.45,
+   "pro": 6.04,
+   "mini": 6.07,
+   "pro_minus_base_ci95": [
+    -0.92,
+    0.12
+   ],
+   "mini_minus_base_ci95": [
+    -0.85,
+    0.06
+   ]
+  },
+  "ALL human": {
+   "clips": 850,
+   "words": 15021,
+   "base": 5.87,
+   "pro": 5.05,
+   "mini": 5.37,
+   "pro_minus_base_ci95": [
+    -1.24,
+    -0.45
+   ],
+   "mini_minus_base_ci95": [
+    -0.89,
+    -0.15
+   ]
+  }
+ },
+ "dev": {
+  "base": {
+   "term_hits": 517,
+   "terms": 640,
+   "hit_pct": 80.8,
+   "sentences_all_terms": 138,
+   "sentences": 250,
+   "wer": 7.48,
+   "by_voice": {
+    "Samantha": "106/128",
+    "Daniel": "104/128",
+    "Karen": "105/128",
+    "Rishi": "104/128",
+    "Eddy (English (US))": "98/128"
+   },
+   "missed_terms": {
+    "async": "3/5",
+    "backoff": "0/5",
+    "benchmark": "4/5",
+    "changelog": "2/5",
+    "ci workflow": "4/5",
+    "cli": "1/10",
+    "daemon": "3/25",
+    "dataclass": "0/5",
+    "docstring": "0/5",
+    "grep": "0/5",
+    "helper": "4/5",
+    "hot loop": "4/5",
+    "hotkey": "4/5",
+    "lockfile": "0/10",
+    "log": "9/10",
+    "mock": "4/5",
+    "mypy": "0/5",
+    "onnx": "0/5",
+    "os path": "2/5",
+    "pathlib": "4/5",
+    "postgres": "3/5",
+    "pytest": "7/10",
+    "rebase": "4/5",
+    "regex": "1/5",
+    "ruff": "0/5",
+    "sherpa": "1/5",
+    "stdout": "0/5",
+    "subprocess": "4/5",
+    "try except": "0/5",
+    "uv": "0/5",
+    "websocket": "4/5"
+   }
+  },
+  "pro": {
+   "term_hits": 524,
+   "terms": 640,
+   "hit_pct": 81.9,
+   "sentences_all_terms": 144,
+   "sentences": 250,
+   "wer": 7.28,
+   "by_voice": {
+    "Samantha": "107/128",
+    "Daniel": "106/128",
+    "Karen": "109/128",
+    "Rishi": "103/128",
+    "Eddy (English (US))": "99/128"
+   },
+   "missed_terms": {
+    "async": "3/5",
+    "backoff": "0/5",
+    "benchmark": "4/5",
+    "changelog": "1/5",
+    "ci workflow": "4/5",
+    "cli": "1/10",
+    "daemon": "8/25",
+    "dataclass": "2/5",
+    "defaults": "3/5",
+    "docstring": "0/5",
+    "grep": "0/5",
+    "help": "4/5",
+    "helper": "4/5",
+    "hot loop": "4/5",
+    "hotkey": "4/5",
+    "lockfile": "0/10",
+    "log": "9/10",
+    "mock": "4/5",
+    "mypy": "0/5",
+    "numpy": "4/5",
+    "onnx": "0/5",
+    "os path": "4/5",
+    "pathlib": "4/5",
+    "postgres": "4/5",
+    "pytest": "7/10",
+    "regex": "1/5",
+    "ruff": "0/5",
+    "schema": "4/5",
+    "sherpa": "1/5",
+    "stdout": "0/5",
+    "try except": "0/5",
+    "uv": "0/5"
+   }
+  },
+  "mini": {
+   "term_hits": 516,
+   "terms": 640,
+   "hit_pct": 80.6,
+   "sentences_all_terms": 139,
+   "sentences": 250,
+   "wer": 7.48,
+   "by_voice": {
+    "Samantha": "105/128",
+    "Daniel": "107/128",
+    "Karen": "105/128",
+    "Rishi": "102/128",
+    "Eddy (English (US))": "97/128"
+   },
+   "missed_terms": {
+    "async": "3/5",
+    "backoff": "0/5",
+    "changelog": "0/5",
+    "ci workflow": "4/5",
+    "cli": "2/10",
+    "daemon": "5/25",
+    "dataclass": "0/5",
+    "docstring": "0/5",
+    "grep": "0/5",
+    "helper": "4/5",
+    "hotkey": "4/5",
+    "http": "4/5",
+    "lockfile": "0/10",
+    "log": "8/10",
+    "mock": "3/5",
+    "mypy": "0/5",
+    "null pointer": "4/5",
+    "numpy": "3/5",
+    "onnx": "0/5",
+    "os path": "4/5",
+    "pathlib": "4/5",
+    "postgres": "4/5",
+    "pytest": "7/10",
+    "regex": "1/5",
+    "ruff": "0/5",
+    "sherpa": "1/5",
+    "stdout": "0/5",
+    "strict mode": "4/5",
+    "try except": "0/5",
+    "type hints": "3/5",
+    "unused import": "4/5",
+    "uv": "1/5",
+    "websocket": "4/5"
+   }
+  }
+ }
+}

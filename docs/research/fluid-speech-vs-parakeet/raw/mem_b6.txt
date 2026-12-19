@@ -1,0 +1,3 @@
+base bench/b6.wav:  2692038656 maximum resident set size; 2666532056 peak memory footprint;
+pro bench/b6.wav:  1626324992 maximum resident set size; 943818528 peak memory footprint;
+mini bench/b6.wav:  665321472 maximum resident set size; 371704960 peak memory footprint;

@@ -1,0 +1,21 @@
+== speed (pooled over rounds; per-round medians in brackets)
+  6s base  n=60 median    76.9 max    83.5  rounds A:69/78 B:78/82 C:78/84
+  6s mini  n=60 median   215.1 max   241.5  rounds A:216/234 B:210/227 C:230/242
+  6s pro   n=60 median   280.9 max   344.1  rounds A:277/288 B:281/317 C:291/344
+ 18s base  n=60 median   219.4 max   249.8  rounds A:200/207 B:221/232 C:230/250
+ 18s mini  n=60 median   331.0 max   401.1  rounds A:327/350 B:320/401 C:359/385
+ 18s pro   n=60 median   555.0 max   625.6  rounds A:533/584 B:565/626 C:580/616
+ 36s base  n=60 median   472.5 max   509.6  rounds A:449/470 B:474/493 C:491/510
+ 36s mini  n=60 median   547.2 max   664.1  rounds A:560/585 B:529/576 C:550/664
+ 36s pro   n=60 median  1026.8 max  1270.5  rounds A:997/1043 B:1038/1270 C:1037/1097
+== size on disk (weights actually loaded)
+base 671.6 MB {'encoder.int8.onnx': 653.3, 'decoder.int8.onnx': 11.8, 'joiner.int8.onnx': 6.4}
+pro 800.8 MB {'encoder-model.int8.onnx.data': 746.0, 'decoder.int8.onnx.data': 47.3, 'joiner.int8.onnx.data': 6.6}
+mini 300.1 MB {'frontend.onnx': 8.7, 'encoder.onnx.data': 253.4, 'decoder.onnx': 24.5, 'joint.onnx': 11.8}
+== dev terms: paired, per (sentence, voice, term) hit/miss, vs base
+pro: gains 14 {'pytest': 1, 'os path': 2, 'subprocess': 1, 'dataclass': 2, 'daemon': 5, 'postgres': 1, 'websocket': 1, 'rebase': 1}  losses 7 {'changelog': 1, 'defaults': 2, 'help': 1, 'numpy': 1, 'schema': 1, 'pytest': 1}
+mini: gains 13 {'pytest': 1, 'cli': 1, 'os path': 2, 'uv': 1, 'subprocess': 1, 'daemon': 2, 'postgres': 1, 'websocket': 1, 'benchmark': 1, 'rebase': 1, 'hot loop': 1}  losses 14 {'null pointer': 1, 'websocket': 1, 'changelog': 2, 'pytest': 1, 'numpy': 2, 'strict mode': 1, 'type hints': 2, 'log': 1, 'mock': 1, 'http': 1, 'unused import': 1}
+== daemon/pop-up as heard (all 5 voices, sentences containing them)
+base {('daemon', 'miss'): 22, ('pop up', 'ok'): 20, ('daemon', 'ok'): 3}
+pro {('daemon', 'miss'): 17, ('pop up', 'ok'): 20, ('daemon', 'ok'): 8}
+mini {('daemon', 'miss'): 20, ('pop up', 'ok'): 20, ('daemon', 'ok'): 5}

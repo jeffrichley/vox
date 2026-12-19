@@ -1,0 +1,43 @@
+sherpa-onnx 2.0.4 onnxruntime 1.32.0
+--- mini frontend
+  in : [('input_features', [1, 'T', 128]), ('attention_mask', [1, 'T'])]
+  out: [('hidden_states', [1, '(((T - 1)//8)) + 1', 1024])]
+  metadata: {}
+--- mini encoder
+  in : [('hidden_states', [1, 'F', 1024]), ('length', [1])]
+  out: [('encoder_out', [1, 'F', 1024])]
+  metadata: {}
+--- mini decoder
+  in : [('token', [1, 1]), ('h_in', [2, 1, 640]), ('c_in', [2, 1, 640])]
+  out: [('decoder_out', [1, 640]), ('h_out', [2, 1, 640]), ('c_out', [2, 1, 640])]
+  metadata: {}
+--- mini joint
+  in : [('encoder_frame', [1, 1024]), ('decoder_out', [1, 640])]
+  out: [('logits', [1, 8198])]
+  metadata: {}
+--- pro encoder
+  in : [('audio_signal', ['audio_signal_dynamic_axes_1', 128, 'audio_signal_dynamic_axes_2']), ('length', ['length_dynamic_axes_1'])]
+  out: [('outputs', ['Transposeoutputs_dim_0', 1024, 'Transposeoutputs_dim_2']), ('encoded_lengths', ['length_dynamic_axes_1'])]
+  metadata: {'vocab_size': '8192', 'comment': 'Fluid Speech Pro, transducer (TDT) branch. Its extra frame block is part of this encoder graph.', 'model_author': 'FluidVoice', 'subsampling_factor': '8', 'url': 'https://huggingface.co/FluidVoice-Labs/fluid-speech-pro#parakeet-tdt', 'pred_hidden': '640', 'normalize_type': 'per_feature', 'pred_rnn_layers': '2', 'model_type': 'EncDecRNNTBPEModel', 'feat_dim': '128', 'version': '2'}
+--- pro decoder
+  in : [('targets', ['targets_dynamic_axes_1', 'targets_dynamic_axes_2']), ('target_length', ['target_length_dynamic_axes_1']), ('states.1', [2, 'states.1_dim_1', 640]), ('onnx::Slice_3', [2, 1, 640])]
+  out: [('outputs', ['targets_dynamic_axes_1', 640, 'targets_dynamic_axes_2']), ('prednet_lengths', ['target_length_dynamic_axes_1']), ('states', [2, 'states_dynamic_axes_1', 640]), ('162', [2, 'Concat162_dim_1', 640])]
+  metadata: {}
+--- pro joiner
+  in : [('encoder_outputs', ['encoder_outputs_dynamic_axes_1', 1024, 'encoder_outputs_dynamic_axes_2']), ('decoder_outputs', ['decoder_outputs_dynamic_axes_1', 640, 'decoder_outputs_dynamic_axes_2'])]
+  out: [('outputs', ['Addoutputs_dim_0', 'Addoutputs_dim_1', 'Addoutputs_dim_2', 8198])]
+  metadata: {}
+--- base encoder
+  in : [('audio_signal', ['audio_signal_dynamic_axes_1', 128, 'audio_signal_dynamic_axes_2']), ('length', ['length_dynamic_axes_1'])]
+  out: [('outputs', ['Transposeoutputs_dim_0', 1024, 'Transposeoutputs_dim_2']), ('encoded_lengths', ['length_dynamic_axes_1'])]
+  metadata: {'vocab_size': '8192', 'comment': 'Only the transducer branch is exported', 'model_author': 'NeMo', 'subsampling_factor': '8', 'url': 'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3', 'pred_hidden': '640', 'normalize_type': 'per_feature', 'pred_rnn_layers': '2', 'model_type': 'EncDecRNNTBPEModel', 'feat_dim': '128', 'version': '2'}
+--- base decoder
+  in : [('targets', ['targets_dynamic_axes_1', 'targets_dynamic_axes_2']), ('target_length', ['target_length_dynamic_axes_1']), ('states.1', [2, 'states.1_dim_1', 640]), ('onnx::Slice_3', [2, 1, 640])]
+  out: [('outputs', ['targets_dynamic_axes_1', 640, 'targets_dynamic_axes_2']), ('prednet_lengths', ['target_length_dynamic_axes_1']), ('states', [2, 'states_dynamic_axes_1', 640]), ('162', [2, 'Concat162_dim_1', 640])]
+  metadata: {'onnx.infer': 'onnxruntime.quant'}
+--- base joiner
+  in : [('encoder_outputs', ['encoder_outputs_dynamic_axes_1', 1024, 'encoder_outputs_dynamic_axes_2']), ('decoder_outputs', ['decoder_outputs_dynamic_axes_1', 640, 'decoder_outputs_dynamic_axes_2'])]
+  out: [('outputs', ['Addoutputs_dim_0', 'Addoutputs_dim_1', 'Addoutputs_dim_2', 8198])]
+  metadata: {'onnx.infer': 'onnxruntime.quant'}
+=== stock sherpa-onnx from_transducer on Mini
+/Users/runner/work/sherpa-onnx/sherpa-onnx/sherpa-onnx/csrc/offline-transducer-nemo-model.cc:InitEncoder:206 'vocab_size' does not exist in the metadata
