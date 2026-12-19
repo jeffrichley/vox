@@ -91,6 +91,13 @@ def bench(rec: sherpa_onnx.OfflineRecognizer) -> None:
     print(f"  heard: {text[:110]}")
 
 
+def is_bluetooth() -> bool:
+    name = sd.query_devices(MIC, "input")["name"]
+    out = subprocess.run(["system_profiler", "SPAudioDataType", "-json"], capture_output=True, text=True)
+    devices = [d for g in json.loads(out.stdout)["SPAudioDataType"] for d in g.get("_items", [])]
+    return any(d["_name"] == name and "bluetooth" in d.get("coreaudio_device_transport", "") for d in devices)
+
+
 class Daemon:
     def __init__(self, rec: sherpa_onnx.OfflineRecognizer) -> None:
         self.rec = rec
@@ -100,6 +107,7 @@ class Daemon:
         self.frames: list[np.ndarray] = []
         self.stream: sd.InputStream | None = None
         self.seen_questions: set[str] = set()
+        self.bluetooth = is_bluetooth()
 
     # --- hotkey (main thread; must return fast, so it only queues) ---
     def on_event(self, _proxy, kind, event, _info):
@@ -158,6 +166,7 @@ class Daemon:
             sd._terminate()
             sd._initialize()
             self.open_mic(at)
+            self.bluetooth = is_bluetooth()
 
     def open_mic(self, at: float) -> None:
         self.frames = []
@@ -186,24 +195,11 @@ class Daemon:
             self.stream = None
 
     def tail(self) -> np.ndarray:
-        """Everything said so far, plus the end of the last word.
-
-        The mic runs behind the voice (Bluetooth most), so audio is still arriving at key
-        release. Keep going until 80 ms of quiet, 400 ms at most.
-        """
-        limit = time.perf_counter() + 0.4
-        while True:
-            audio = np.concatenate(self.frames) if self.frames else np.zeros(0, np.float32)
-            n = len(audio) // 160
-            if n:
-                level = np.sqrt((audio[: n * 160].reshape(-1, 160) ** 2).mean(axis=1))
-                if (level[-8:] < 0.1 * np.percentile(level, 95)).all():
-                    break
-            if time.perf_counter() > limit:
-                break
-            time.sleep(0.01)
-        self.frames = []
-        return audio
+        """Everything said so far. A Bluetooth mic runs behind, so wait for the last word."""
+        if self.bluetooth:
+            time.sleep(0.2)
+        frames, self.frames = self.frames, []
+        return np.concatenate(frames) if frames else np.zeros(0, np.float32)
 
     def finish(self, released: float, used: frozenset[int]) -> None:
         audio = self.tail()
