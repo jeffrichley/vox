@@ -21,7 +21,7 @@ Anything a person or an agent uses vox through, by talking to the **Daemon**: th
 _Avoid_: Frontend, client, UI (for the general idea)
 
 **Voice reply**:
-An agent's text, spoken aloud to the person by vox.
+A **Question** or a short update from an agent, spoken aloud to the person by vox.
 _Avoid_: TTS, readout
 
 **Conversation**:
