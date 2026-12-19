@@ -19,7 +19,7 @@ CACHE = Path.home() / "Library/Caches/vox-prototype"
 NAME = "pocket-tts-3.3.0-aarch64-apple-darwin"
 URL = f"https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.1/{NAME}.tar.gz"
 SHA256 = "ee9ca6c7c000ee72c5846e3a8ba01d08f56636d94a614d2259c3f12b8fd69afa"
-PORT = 8137
+PORT = int(os.environ.get("VOX_PROTO_PORT", "8137"))
 RATE = 24000
 # English voices whose licence allows a paid product. Left out: cosette and jean (non-commercial).
 VOICES = ["alba", "anna", "azelma", "bill_boerst", "caro_davy", "charles", "eponine", "eve", "fantine",

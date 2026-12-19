@@ -17,6 +17,7 @@ answer, then stop talking. Options:
   --no-open-mic       don't open the mic after a Question
   --pause SECONDS     how long a silence ends your answer (default 1.5)
   --mic NAME          pick a mic by part of its name
+  --save-audio        keep recordings of open-mic answers, to find out why one was misheard
 """
 
 import json
@@ -336,6 +337,8 @@ class Daemon:
                 self.vad.pop()
             if self.vad.is_speech_detected():
                 s["last"] = now
+                s["from"] = s.get("from", s["fed"])
+                s["to"] = s["fed"]
         pending = Path(s["q"]["_path"]).exists()
         if pending and (now - s["last"] < PAUSE if s["last"] else now - s["since"] < NO_ANSWER):
             return
@@ -345,6 +348,17 @@ class Daemon:
             self.voice.play("", then=GOT_IT)
             print(f"\r{DIM}mic closed, {'nobody answered; hold both right keys to answer later' if pending else 'the Question is gone'}{OFF}")
             return
+        if "--save-audio" in sys.argv:
+            import wave
+
+            (vox.HOME / "answers").mkdir(exist_ok=True)
+            with wave.open(str(vox.HOME / "answers" / f"{time.strftime('%H%M%S')}.wav"), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(RATE)
+                w.writeframes((audio * 32767).astype(np.int16).tobytes())
+        # only the part with speech: long quiet before and after invites made-up words
+        self.frames = [audio[max(0, s["from"] - RATE // 2):s["to"] + RATE // 4]]
         self.finish(now, frozenset((R_CMD, R_OPT)), hands_free=True)
         self.close_mic()
         self.voice.play("", then=GOT_IT)
@@ -392,6 +406,8 @@ class Daemon:
             if q["id"] not in self.seen_questions:
                 self.seen_questions.add(q["id"])
                 print(f"{YELLOW}? {q['name']} asks: {q['text']}{OFF}  (hold both right keys to answer)")
+                if "VOX_PROTO_SILENT" in os.environ:  # tests must not pop up on the person's screen
+                    continue
                 subprocess.Popen(
                     ["osascript", "-e", "on run a", "-e",
                      'display notification (item 2 of a) with title (item 1 of a) sound name "Ping"',
@@ -441,6 +457,9 @@ def paste(text: str, enter: bool) -> float:
 
 def main() -> None:
     vox.HOME.mkdir(exist_ok=True)
+    others = subprocess.run(["pgrep", "-f", "python.*daemon.py"], capture_output=True, text=True).stdout.split()
+    if any(int(p) != os.getpid() for p in others):
+        sys.exit(f"{RED}another vox daemon is running and would hear the same keys: quit it first{OFF}")
     print("loading the speech model...")
     rec = load_model()
     if "bench" in sys.argv:
