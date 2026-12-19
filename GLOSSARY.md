@@ -33,5 +33,9 @@ The person starting to speak during a **Voice reply**, which cuts the reply off.
 _Avoid_: Interrupt (as the term)
 
 **Inbox**:
-Where **Dictations** addressed to one agent wait until that agent next picks them up, so the person can speak to an agent at any time, even while it is working.
+Where **Dictations** addressed to one agent wait until they are delivered to it, so the person can speak to an agent at any time, even while it is working.
 _Avoid_: Queue, mailbox
+
+**Question**:
+Something an agent asks the person, which waits until the person answers, the agent withdraws it, or it times out.
+_Avoid_: Request, prompt, ask (as a noun)
