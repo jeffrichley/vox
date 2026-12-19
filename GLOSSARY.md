@@ -29,7 +29,7 @@ A running, full-duplex exchange between a person and an agent, made of **Dictati
 _Avoid_: Session, chat, call
 
 **Barge-in**:
-The person starting to speak during a **Voice reply**, which cuts the reply off.
+The person starting to speak, or pressing a dictation key, during a **Voice reply**, which cuts the reply off.
 _Avoid_: Interrupt (as the term)
 
 **Inbox**:
