@@ -1,5 +1,5 @@
 // PROTOTYPE, throwaway. The barest shell: starts the bundled Python Daemon and shows what it prints.
-// It asks for no permission itself, so every prompt comes from Python.
+// It asks for a permission itself only when the Daemon prints @ask-...
 import AppKit
 
 final class App: NSObject, NSApplicationDelegate {
@@ -45,7 +45,11 @@ final class App: NSObject, NSApplicationDelegate {
         out.fileHandleForReading.readabilityHandler = { h in
             let d = h.availableData
             if d.isEmpty { h.readabilityHandler = nil; return }
-            DispatchQueue.main.async { self.say(String(decoding: d, as: UTF8.self)) }
+            let s = String(decoding: d, as: UTF8.self)
+            DispatchQueue.main.async {
+                self.say(s)
+                if s.contains("@ask-input-monitoring") { _ = CGRequestListenEventAccess() }
+            }
         }
         p.terminationHandler = { p in
             DispatchQueue.main.async {

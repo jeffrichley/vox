@@ -36,24 +36,53 @@ def responsible() -> str:
     return buf.value.decode()
 
 
-PROBE = """
-import Quartz as Q, ApplicationServices as AS, AVFoundation as AV
-print(AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeAudio) == 3,
-      bool(Q.CGPreflightListenEventAccess()), bool(AS.AXIsProcessTrusted()))
-"""
+PROBES = {
+    "mic": "import AVFoundation as A; print(A.AVCaptureDevice.authorizationStatusForMediaType_(A.AVMediaTypeAudio) == 3)",
+    "input monitoring": "import Quartz; print(bool(Quartz.CGPreflightListenEventAccess()))",
+    # Even this check registers the app under Accessibility, switched off; macOS then answers
+    # Input Monitoring from that, with no popup. So never check it before asking for the other.
+    "accessibility": "import ApplicationServices as A; print(bool(A.AXIsProcessTrusted()))",
+}
 
 
-def granted() -> tuple[bool, bool, bool]:
-    """(mic, input monitoring, accessibility), from a fresh process: macOS may cache in this one."""
-    out = subprocess.run([sys.executable, "-I", "-B", "-c", PROBE], capture_output=True, text=True)
+def granted(what: str) -> bool:
+    """Asked from a fresh process: macOS may cache the answer in this one."""
+    out = subprocess.run([sys.executable, "-I", "-B", "-c", PROBES[what]], capture_output=True, text=True)
     if out.returncode:
         say(out.stderr)
-    return tuple(w == "True" for w in out.stdout.split())
+    return out.stdout.strip() == "True"
 
 
-def wait_for(index: int) -> None:
-    while not granted()[index]:
+def wait_for(what: str) -> None:
+    while not granted(what):
         time.sleep(1)
+
+
+def ask_input_monitoring(Q) -> None:
+    """Try each way to ask until macOS reacts: a popup on screen."""
+    iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+    iokit.IOHIDRequestAccess.restype = ctypes.c_bool
+
+    def popups() -> list[str]:
+        ws = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly, Q.kCGNullWindowID)
+        names = ("universalAccessAuthWarn", "UserNotificationCenter", "CoreServicesUIAgent")
+        return [w["kCGWindowOwnerName"] for w in ws if w.get("kCGWindowOwnerName") in names]
+
+    ways = {
+        "Python, CGRequestListenEventAccess": Q.CGRequestListenEventAccess,
+        "Python, IOHIDRequestAccess": lambda: iokit.IOHIDRequestAccess(1),
+        "Python, making the event tap": lambda: Q.CGEventTapCreate(
+            Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap, Q.kCGEventTapOptionListenOnly,
+            Q.CGEventMaskBit(Q.kCGEventKeyDown), lambda *a: a[2], None),
+        "the app, CGRequestListenEventAccess": lambda: print("@ask-input-monitoring"),
+    }
+    for name, ask in ways.items():
+        result = ask()
+        time.sleep(4)
+        seen = popups()
+        say(f"   asked by {name}: returned {bool(result)}, popup: {seen or 'none'}")
+        if seen:
+            return
 
 
 def main() -> None:
@@ -75,8 +104,6 @@ def main() -> None:
         model_type="nemo_transducer", num_threads=6)
     say(f"speech model loaded in {time.perf_counter() - t:.1f} s")
 
-    had = granted()
-    say(f"already allowed at start: mic={had[0]} input-monitoring={had[1]} accessibility={had[2]}")
     frames: list = []
 
     def open_mic():
@@ -85,23 +112,30 @@ def main() -> None:
         s.start()
         return s
 
-    if not had[0]:
-        say("\n1 of 3: MICROPHONE. Read the name in the prompt, then Allow.")
+    if granted("mic"):
+        say("mic: already allowed")
+    else:
+        say("\nMICROPHONE: read the name in the popup, then Allow.")
         s = open_mic()
-        wait_for(0)
+        wait_for("mic")
         s.abort(); s.close()
         say("   mic allowed")
-    if not had[1]:
-        say("\n2 of 3: INPUT MONITORING (hotkey). Read the name in the prompt and in the Settings\n"
-            "   list, then turn it on. If macOS offers Quit & Reopen, take it.")
-        Q.CGRequestListenEventAccess()
-        wait_for(1)
-        say(f"   input monitoring allowed (this process sees it: {bool(Q.CGPreflightListenEventAccess())})")
-    if not had[2]:
-        say("\n3 of 3: ACCESSIBILITY (paste). Same again.")
+    if (HOME / "ask-input-monitoring").exists():  # only to see its popup; see PROBES
+        if granted("input monitoring"):
+            say("input monitoring: already allowed")
+        else:
+            say("\nINPUT MONITORING: read the name in the popup.")
+            ask_input_monitoring(Q)
+            wait_for("input monitoring")
+    if granted("accessibility"):
+        say("accessibility: already allowed")
+    else:
+        say("\nACCESSIBILITY: read the name in the popup, click Open System Settings,\n"
+            "   and turn on vox in the list. This window moves on by itself.")
         AS.AXIsProcessTrustedWithOptions({AS.kAXTrustedCheckOptionPrompt: True})
-        wait_for(2)
+        wait_for("accessibility")
         say(f"   accessibility allowed (this process sees it: {bool(AS.AXIsProcessTrusted())})")
+    say(f"input monitoring, never asked for here: {granted('input monitoring')}")
 
     events: queue.Queue = queue.Queue()
     held = False
