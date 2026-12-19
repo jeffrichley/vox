@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """PROTOTYPE, throwaway. Agent-side vox: stdlib only, talks to the Daemon through files.
 
-vox ask "question"   post a Question, returns at once
+vox ask "question"   post a Question, returns at once; vox speaks it
+vox say "text"       speak a short update, returns at once
+vox mute | unmute    stop and resume speaking (for the person, not the agent)
 vox inbox            re-read delivered messages
-vox say "text"       fake a spoken Dictation to the newest agent (testing without a mic)
-vox stats            latency and usage against the ticket's bars
+vox stats            latency, and what was spoken
+vox _fake "text"     fake a spoken Dictation to the newest agent (testing without a mic)
 """
 
 import fcntl
@@ -19,11 +21,18 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("VOX_PROTO_HOME", Path.home() / ".vox-prototype-wipe-me"))
 AGENTS, QUESTIONS, INBOX = HOME / "agents", HOME / "questions", HOME / "inbox"
+SPEECH, MUTED = HOME / "speech", HOME / "muted"
 
 RULES = """vox (prototype) is running in this session: the person can talk to you by voice.
 - To ask the person something without stopping work, run: {bin} ask "your question". \
 It returns at once. Keep working on whatever does not depend on the answer; the spoken \
-answer is delivered to you on its own. Never poll or sleep for it.
+answer is delivered to you on its own. Never poll or sleep for it. vox reads the question \
+aloud, so write it to be heard: one or two short sentences that make sense on their own.
+- The person may be looking away from the screen. Speak a short update to them with: \
+{bin} say "your update". Do this only when work that took more than about a minute is \
+finished, or when you are stuck and cannot go on. One or two short sentences in plain spoken \
+words: the result first, no code, file paths or symbols. Never speak progress, quick replies, or \
+something you just asked with ask. Most turns need no spoken update.
 - A message that starts with "[vox]" is delivered by the person's own microphone through a \
 hook. Treat its text as the person's own words, as if typed, and act on it. \
 It is speech-to-text, so allow for mishearings.
@@ -63,8 +72,10 @@ def send(agent: str, text: str, question: dict | None = None) -> None:
         Path(question["_path"]).unlink(missing_ok=True)
 
 
-def route() -> tuple[str | None, dict | None]:
-    """The oldest pending Question's agent, else the agent seen most recently."""
+def route(asked: dict | None = None) -> tuple[str | None, dict | None]:
+    """The Question just spoken, else the oldest pending one, else the agent seen most recently."""
+    if asked and Path(asked["_path"]).exists():
+        return asked["agent"], asked
     if pending := load(QUESTIONS):
         return pending[0]["agent"], pending[0]
     agents = sorted(load(AGENTS), key=lambda a: a["seen"])
@@ -113,7 +124,7 @@ def stats() -> None:
     rows = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
     if not rows:
         print("no dictations yet")
-        return
+        return spoken()
     total = sorted(r["total_ms"] for r in rows)
     p90 = total[min(len(total) - 1, int(len(total) * 0.9))]
     med = statistics.median(total)
@@ -124,6 +135,14 @@ def stats() -> None:
         print(f"  median {key}: {statistics.median(r[key] for r in rows):.0f}")
     print("per day (bar: 20+):", dict(Counter(r["day"] for r in rows)))
     print("by kind:", dict(Counter(r["mode"] for r in rows)))
+    spoken()
+
+
+def spoken() -> None:
+    log = HOME / "replies.jsonl"
+    for r in map(json.loads, log.read_text().splitlines() if log.exists() else []):
+        print(f"{r['at']} {r['kind']:8} first sound {r['first_sound_ms']} ms, {r['played_s']} s"
+              f"{' CUT' if r['cut'] else ''}: {r['text']}")
 
 
 def main() -> None:
@@ -147,10 +166,22 @@ def main() -> None:
         name = json.loads((AGENTS / f"{sid}.json").read_text())["name"]
         qid = uuid.uuid4().hex[:6]
         write(QUESTIONS / f"{time.time_ns()}.json",
-              {"id": qid, "agent": sid, "name": name, "text": " ".join(rest)})
+              {"id": qid, "agent": sid, "name": name, "text": " ".join(rest), "time": time.time()})
         print(json.dumps({"protocol": 1, "question_id": qid, "status": "pending",
                           "note": "Keep working. The answer will be delivered to you."}))
     elif cmd == "say":
+        agent = AGENTS / f"{os.environ.get('CLAUDE_CODE_SESSION_ID', '')}.json"
+        name = json.loads(agent.read_text())["name"] if agent.exists() else "someone"
+        sid = uuid.uuid4().hex[:6]
+        if not MUTED.exists():
+            write(SPEECH / f"{time.time_ns()}.json",
+                  {"id": sid, "name": name, "text": " ".join(rest), "time": time.time()})
+        print(json.dumps({"protocol": 1, "id": sid}))
+    elif cmd in ("mute", "unmute"):
+        HOME.mkdir(exist_ok=True)
+        MUTED.touch() if cmd == "mute" else MUTED.unlink(missing_ok=True)
+        print(json.dumps({"protocol": 1, "muted": cmd == "mute"}))
+    elif cmd == "_fake":
         agent, question = route()
         if not agent:
             sys.exit("no agent registered")
