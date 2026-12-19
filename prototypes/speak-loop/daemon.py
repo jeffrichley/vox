@@ -211,7 +211,7 @@ class Daemon:
                 subprocess.Popen(
                     ["osascript", "-e", "on run a", "-e",
                      'display notification (item 2 of a) with title (item 1 of a) sound name "Ping"',
-                     "-e", "end run", f"{q['name']} asks", q["text"]],
+                     "-e", "end run", f"{q['name']} asks (hold both right keys)", q["text"]],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -261,7 +261,12 @@ def main() -> None:
     rec = load_model()
     if "bench" in sys.argv:
         return bench(rec)
+    d = Daemon(rec)
+    listen(d, d.work, __doc__.split("\n\n")[1])
 
+
+def listen(d: Daemon, work, intro: str) -> None:
+    """Check permissions, warm the mic, run `work` in a thread and the hotkeys here."""
     import ApplicationServices as AS
     import Quartz as Q
 
@@ -271,7 +276,6 @@ def main() -> None:
         AS.AXIsProcessTrustedWithOptions({AS.kAXTrustedCheckOptionPrompt: True})
         print(f"{YELLOW}Allow this terminal under Privacy & Security > Accessibility, "
               f"then quit and reopen the terminal.{OFF}")
-    d = Daemon(rec)
     d.tap = Q.CGEventTapCreate(
         Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap, Q.kCGEventTapOptionListenOnly,
         Q.CGEventMaskBit(Q.kCGEventFlagsChanged) | Q.CGEventMaskBit(Q.kCGEventKeyDown),
@@ -284,9 +288,9 @@ def main() -> None:
     d.start(time.perf_counter())  # the first open takes seconds; spend them here
     d.close_mic()
     print(f"\rmic warmed up in {d.mic_open_ms:.0f} ms")
-    threading.Thread(target=d.work, daemon=True).start()
-    print(__doc__.split("\n\n")[1])
+    print(intro)
     print(f"mic: {sd.query_devices(kind='input')['name']}   Ctrl-C quits\n{GREEN}ready{OFF}")
+    threading.Thread(target=work, daemon=True).start()
     try:
         while True:
             Q.CFRunLoopRunInMode(Q.kCFRunLoopDefaultMode, 0.5, False)
