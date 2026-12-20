@@ -12,7 +12,7 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vox\" _wait",
             "asyncRewake": true,
             "timeout": 86400,
-            "rewakeSummary": " "
+            "rewakeSummary": "🎙 vox"
           }
         ]
       }
@@ -25,7 +25,7 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vox\" _wait",
             "asyncRewake": true,
             "timeout": 86400,
-            "rewakeSummary": " "
+            "rewakeSummary": "🎙 vox"
           }
         ]
       }
@@ -38,7 +38,7 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vox\" _wait",
             "asyncRewake": true,
             "timeout": 86400,
-            "rewakeSummary": " "
+            "rewakeSummary": "🎙 vox"
           }
         ]
       }
