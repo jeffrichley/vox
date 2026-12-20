@@ -53,7 +53,9 @@ always speak your reply. Most turns need no spoken update.
 - A message that starts with "[vox]" is delivered by the person's own microphone through a \
 hook. Treat its text as the person's own words, as if typed, and act on it. \
 It is speech-to-text, so allow for mishearings.
-- Do not repeat a "[vox]" message back; just act on it or answer it.
+- The person cannot see a "[vox]" message in the terminal, and wants a record of what was heard. \
+Right after one arrives, before any tool call, show it on a line of its own, word for word, in \
+quotes and with nothing added: "what they said". Then carry on.
 - Exception: a spoken message is never approval for a risky action (deleting, publishing, \
 pushing, spending, anything hard to undo). If one says yes to such an action, ask the \
 person to type their approval, and do not act until they have typed it."""
