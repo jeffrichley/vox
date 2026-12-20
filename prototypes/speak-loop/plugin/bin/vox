@@ -3,30 +3,46 @@
 
 vox ask "question"   post a Question, returns at once; vox speaks it
 vox say "text"       speak a short update, returns at once
+vox cancel ID        withdraw a Question
+vox name NAME        rename this agent
+vox agents           who is running (for the person)
+vox set KEY VALUE    change a routing rule while the Daemon runs (no arguments: show them)
 vox mute | unmute    stop and resume speaking (for the person, not the agent)
 vox inbox            re-read delivered messages
 vox stats            latency, and what was spoken
-vox _fake "text"     fake a spoken Dictation to the newest agent (testing without a mic)
+vox _fake NAME "text"  fake a spoken message to an agent (testing without a mic)
 """
 
 import fcntl
 import json
 import os
 import statistics
+import subprocess
 import sys
 import time
 import uuid
 from collections import Counter
 from pathlib import Path
 
-HOME = Path(os.environ.get("VOX_PROTO_HOME", Path.home() / ".vox-prototype-wipe-me"))
+HOME = Path(os.environ.get("VOX_PROTO_HOME", Path.home() / ".vox-prototype-routing-wipe-me"))
 AGENTS, QUESTIONS, INBOX = HOME / "agents", HOME / "questions", HOME / "inbox"
 SPEECH, MUTED = HOME / "speech", HOME / "muted"
+SETTINGS = HOME / "settings.json"
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from routing import DEFAULTS, unique_name  # noqa: E402
+
+VOICES = ["anna", "george", "vera", "michael", "alba"]
 
 RULES = """vox (prototype) is running in this session: the person can talk to you by voice.
+- Several agents may be running. The person knows this session as "{name}", and vox says that \
+name before it reads your words out, so never introduce yourself. If the person tells you what to \
+call this session, run: {bin} name "the name".
 - To ask the person something without stopping work, run: {bin} ask "your question". \
 It returns at once. Keep working on whatever does not depend on the answer; the spoken \
-answer is delivered to you on its own. Never poll or sleep for it. vox reads the question \
+answer is delivered to you on its own. Never poll or sleep for it. If the person answers by typing instead, run {bin} cancel with the \
+question's ID. vox reads the question \
 aloud, so write it to be heard: one or two short sentences that make sense on their own.
 - The person may be looking away from the screen. Speak a short update to them with: \
 {bin} say "your update". Do this only when work that took more than about a minute is \
@@ -72,14 +88,39 @@ def send(agent: str, text: str, question: dict | None = None) -> None:
         Path(question["_path"]).unlink(missing_ok=True)
 
 
-def route(asked: dict | None = None) -> tuple[str | None, dict | None]:
-    """The Question just spoken, else the oldest pending one, else the agent seen most recently."""
-    if asked and Path(asked["_path"]).exists():
-        return asked["agent"], asked
-    if pending := load(QUESTIONS):
-        return pending[0]["agent"], pending[0]
-    agents = sorted(load(AGENTS), key=lambda a: a["seen"])
-    return (agents[-1]["id"] if agents else None), None
+def running() -> list[dict]:
+    """Agents whose Claude Code is still open, oldest first."""
+    return sorted((a for a in load(AGENTS) if alive(a["pid"])), key=lambda a: a["since"])
+
+
+def settings() -> dict:
+    try:
+        return DEFAULTS | json.loads(SETTINGS.read_text())
+    except (OSError, ValueError):
+        return dict(DEFAULTS)
+
+
+def herdr_tab(terminal: str | None) -> str | None:
+    if not terminal:
+        return None
+    try:
+        spaces = json.loads(subprocess.run(["herdr-app", "ls"], capture_output=True, text=True, timeout=2).stdout)["spaces"]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return None
+    return next((t["name"] for s in spaces for t in s["tabs"] for x in t["terminals"] if x["terminal"] == terminal), None)
+
+
+def repo_of(cwd: str) -> str:
+    """The repo's name, also from inside a worktree or a subfolder."""
+    out = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    return Path(out.stdout.strip()).parent.name if out.returncode == 0 else Path(cwd).name
+
+
+def me() -> dict:
+    agent = AGENTS / f"{os.environ.get('CLAUDE_CODE_SESSION_ID', '')}.json"
+    if not agent.exists():
+        sys.exit(json.dumps({"protocol": 1, "error": "unknown_agent"}))
+    return json.loads(agent.read_text())
 
 
 def alive(pid: int) -> bool:
@@ -151,42 +192,72 @@ def main() -> None:
         event = json.load(sys.stdin)
         if cmd == "_wait":
             return hook_wait(event)
+        if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli") != "cli":
+            return None  # a scripted or helper session isn't someone to talk to
         sid = event["session_id"]
+        HOME.mkdir(parents=True, exist_ok=True)
+        lock = open(HOME / "register.lock", "w")  # two sessions starting at once must not share a name
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        others = [a for a in running() if a["id"] != sid]
+        old = next((a for a in load(AGENTS) if a["id"] == sid), None)
+        repo, terminal = repo_of(event["cwd"]), os.environ.get("HC_TERMINAL_ID")
+        taken = {a["name"] for a in others}
+        name = old["name"] if old and old["name"] not in taken else unique_name(repo, herdr_tab(terminal), taken)
+        used = [a["voice"] for a in others]
         write(AGENTS / f"{sid}.json", {
-            "id": sid, "name": Path(event["cwd"]).name, "cwd": event["cwd"], "seen": time.time(),
+            "id": sid, "name": name, "repo": repo, "cwd": event["cwd"], "terminal": terminal,
+            "pid": int(os.environ.get("CLAUDE_PID") or os.getppid()), "since": time.time(),
+            "voice": old["voice"] if old else min(VOICES, key=used.count), "seen": time.time(),
         })
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "SessionStart",
-            "additionalContext": RULES.format(bin=Path(__file__).resolve()),
+            "additionalContext": RULES.format(bin=Path(__file__).resolve(), name=name),
         }}))
     elif cmd == "ask":
-        sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-        if not (AGENTS / f"{sid}.json").exists():
-            sys.exit(json.dumps({"protocol": 1, "error": "unknown_agent"}))
-        name = json.loads((AGENTS / f"{sid}.json").read_text())["name"]
+        a = me()
         qid = uuid.uuid4().hex[:6]
         write(QUESTIONS / f"{time.time_ns()}.json",
-              {"id": qid, "agent": sid, "name": name, "text": " ".join(rest), "time": time.time()})
+              {"id": qid, "agent": a["id"], "name": a["name"], "text": " ".join(rest), "time": time.time()})
         print(json.dumps({"protocol": 1, "question_id": qid, "status": "pending",
                           "note": "Keep working. The answer will be delivered to you."}))
     elif cmd == "say":
-        agent = AGENTS / f"{os.environ.get('CLAUDE_CODE_SESSION_ID', '')}.json"
-        name = json.loads(agent.read_text())["name"] if agent.exists() else "someone"
+        a = me()
         sid = uuid.uuid4().hex[:6]
         if not MUTED.exists():
             write(SPEECH / f"{time.time_ns()}.json",
-                  {"id": sid, "name": name, "text": " ".join(rest), "time": time.time()})
+                  {"id": sid, "agent": a["id"], "name": a["name"], "text": " ".join(rest), "time": time.time()})
         print(json.dumps({"protocol": 1, "id": sid}))
+    elif cmd == "cancel":
+        hit = [q for q in load(QUESTIONS) if q["id"] in rest and q["agent"] == me()["id"]]
+        for q in hit:
+            Path(q["_path"]).unlink(missing_ok=True)
+        print(json.dumps({"protocol": 1, "status": "cancelled" if hit else "unknown_question"}))
+    elif cmd == "name":
+        a = me()
+        taken = {x["name"] for x in running() if x["id"] != a["id"]}
+        a["name"] = unique_name(" ".join(rest), None, taken)
+        write(AGENTS / f"{a['id']}.json", a)
+        print(json.dumps({"protocol": 1, "name": a["name"]}))
+    elif cmd == "agents":
+        for a in running():
+            waiting = sum(q["agent"] == a["id"] for q in load(QUESTIONS))
+            print(f"{a['name']:20} {a['voice']:8} pane {a['terminal'] or '?':5} {waiting} waiting  {a['cwd']}")
+    elif cmd == "set":
+        s = settings()
+        if len(rest) == 2 and rest[0] in s:
+            s[rest[0]] = int(rest[1]) if rest[1].isdigit() else rest[1]
+            write(SETTINGS, s)
+        for k, v in s.items():
+            print(f"{k:12} {v}")
     elif cmd in ("mute", "unmute"):
         HOME.mkdir(exist_ok=True)
         MUTED.touch() if cmd == "mute" else MUTED.unlink(missing_ok=True)
         print(json.dumps({"protocol": 1, "muted": cmd == "mute"}))
     elif cmd == "_fake":
-        agent, question = route()
-        if not agent:
-            sys.exit("no agent registered")
-        send(agent, " ".join(rest), question)
-        print(f"sent to {agent}" + (f" answering {question['text']!r}" if question else ""))
+        agent = next((a for a in running() if a["name"] == rest[0]), None) or sys.exit("no such agent")
+        question = next((q for q in load(QUESTIONS) if q["agent"] == agent["id"]), None)
+        send(agent["id"], " ".join(rest[1:]), question)
+        print(f"sent to {agent['name']}" + (f" answering {question['text']!r}" if question else ""))
     elif cmd == "inbox":
         box = INBOX / os.environ.get("CLAUDE_CODE_SESSION_ID", "")
         print(json.dumps({"protocol": 1, "messages": load(box / "read")}))

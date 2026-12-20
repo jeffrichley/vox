@@ -3,12 +3,13 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["numpy", "sherpa-onnx", "sounddevice", "pyobjc-framework-Quartz", "pyobjc-framework-Cocoa", "pyobjc-framework-ApplicationServices"]
 # ///
-"""PROTOTYPE, throwaway. Question: does Claude Code talking back feel right?
+"""PROTOTYPE, throwaway. Question: with several agents, who gets what you say, and who speaks?
 
 Hold a key, talk, let go:
   right Command                 paste at the cursor
   right Option                  paste, then Enter
-  right Command + right Option  to the agent's Inbox (answers the oldest Question)
+  right Command + right Option  to an agent. The label on screen says which one, before you talk.
+                                Wrong one? Press its number while holding, or start with its name: "Travel, ..."
 Pressing any other key while holding cancels the Dictation. Pressing a key while vox speaks cuts it off.
 
 Claude's Questions and updates are spoken. After a Question the mic opens by itself:
@@ -39,6 +40,8 @@ import sounddevice as sd
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
+import routing  # noqa: E402
+from hud import Hud  # noqa: E402
 from voice import GOT_IT, TALK_NOW, Voice  # noqa: E402
 
 vox = SourceFileLoader("voxcli", str(Path(__file__).parent / "plugin/bin/vox")).load_module()
@@ -59,6 +62,7 @@ def option(name: str, default: str) -> str:
 PAUSE = float(option("--pause", "1.5"))  # this much silence ends a spoken answer
 NO_ANSWER = 10.0  # nobody speaks: close the mic, the Question stays
 R_CMD, R_OPT = 54, 61  # macOS key codes
+NUMBERS = {18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9}
 # Device-specific modifier bits: which physical key is down, not just "a Command key".
 BITS = {R_CMD: 0x10, R_OPT: 0x40}
 FILLERS = re.compile(r"\b(?:um+|uh+|erm+)\b[,.]?\s*", re.IGNORECASE)
@@ -170,6 +174,12 @@ class Daemon:
         self.seen_questions: set[str] = set()
         self.spoken: set[str] = set()
         self.bluetooth = is_bluetooth()
+        self.hud = Hud()
+        self.spoke: tuple[str, str, float] | None = None  # who spoke last, what kind, when it ended
+        self.last: str | None = None  # the agent talked to last
+        self.ctx: dict = {}  # what the routing rules knew when the keys went down
+        self.unsent: dict | None = None  # words nobody was chosen for yet
+        self.picking = False  # number keys belong to vox now
 
     # --- hotkey (main thread; must return fast, so it only queues) ---
     def on_event(self, _proxy, kind, event, _info):
@@ -181,6 +191,9 @@ class Daemon:
         code = Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode)
         now = time.perf_counter()
         if kind == Q.kCGEventKeyDown:
+            if code in NUMBERS and (len(self.used) == 2 if self.held else self.picking):
+                self.events.put(("number", now, NUMBERS[code]))
+                return None  # the app in front must not get it
             if self.held:
                 self.held.clear()
                 self.events.put(("cancel", now, None))
@@ -195,6 +208,8 @@ class Daemon:
                 self.events.put(("start", now, None))
             self.held.add(code)
             self.used.add(code)
+            if len(self.used) == 2:
+                self.events.put(("both", now, None))
         elif code in self.held:
             self.held.discard(code)
             if not self.held:
@@ -212,6 +227,7 @@ class Daemon:
                 except Exception as e:
                     self.close_mic()
                     self.speaking = self.listening = None
+                    self.hud.hide()
                     print(f"{RED}{type(e).__name__}: {e}{OFF}")
                 continue
             try:
@@ -220,10 +236,17 @@ class Daemon:
                         self.listening = None
                         self.close_mic()
                         print(f"\r{DIM}open mic closed: key pressed{OFF}")
+                    self.drop_unsent()
+                    self.look(cut=self.speaking)
                     self.start(at)
                     self.end_reply(cut=bool(self.voice and self.voice.stopped))
+                elif kind == "both":
+                    self.show_target()
+                elif kind == "number":
+                    self.pick(used)
                 elif kind == "cancel":
                     self.close_mic()
+                    self.hud.hide()
                     print(f"\r{DIM}cancelled{OFF}          ")
                 elif self.stream:
                     self.finish(at, used)
@@ -231,6 +254,61 @@ class Daemon:
             except Exception as e:  # a prototype keeps running and says what broke
                 self.close_mic()
                 print(f"{RED}{type(e).__name__}: {e}{OFF}")
+
+    # --- who gets it ---
+    def look(self, cut: dict | None = None) -> None:
+        """Note what the rules need at the moment the keys go down: focus may move while talking."""
+        t = time.perf_counter()
+        spoke = None
+        if cut:
+            spoke = (cut["agent"], cut["kind"], 0.0)
+        elif self.spoke:
+            spoke = (*self.spoke[:2], time.perf_counter() - self.spoke[2])
+        agents = vox.running()
+        self.ctx = {"agents": agents, "spoke": spoke, "focused": focused_agent(agents), "last": self.last, "picked": None}
+        self.ctx["look_ms"] = round((time.perf_counter() - t) * 1000, 1)
+
+    def target(self, named: list[dict] = ()) -> routing.Target:
+        c = self.ctx
+        return routing.choose(c["agents"], vox.load(vox.QUESTIONS), picked=c["picked"], named=named, spoke=c["spoke"],
+                              focused=c["focused"], last=c["last"], settings=vox.settings())
+
+    def show_target(self) -> None:
+        t, agents = self.target(), self.ctx["agents"]
+        if not agents:
+            return self.hud.show("no agent is running with the vox plugin", seconds=3)
+        numbered = "   ".join(f"{i} {a['name']}" for i, a in enumerate(agents[:9], 1)) if len(agents) > 1 else ""
+        if not t.agent:
+            return self.hud.show("→ who? say a name or press a number", numbered)
+        q = routing.question_for(t.agent, vox.load(vox.QUESTIONS), self.asked and self.asked["id"])
+        self.hud.show(f"→ {t.agent['name']}  ({t.why})", "\n".join(x for x in (q and f"answers: {q['text']}", numbered) if x))
+
+    def pick(self, n: int) -> None:
+        agents = self.unsent["choices"] if self.unsent else self.ctx.get("agents", [])
+        if n > len(agents):
+            return
+        if self.unsent:
+            u, self.unsent, self.picking = self.unsent, None, False
+            self.deliver(agents[n - 1], u["text"], "picked after")
+        elif self.ctx:
+            self.ctx["picked"] = agents[n - 1]["id"]
+            self.show_target()
+
+    def drop_unsent(self) -> None:
+        if self.unsent:
+            print(f"\r{YELLOW}not sent to anyone:{OFF} {self.unsent['text']}")
+        self.unsent, self.picking = None, False
+
+    def deliver(self, agent: dict, text: str, why: str) -> dict | None:
+        q = routing.question_for(agent, vox.load(vox.QUESTIONS), self.asked and self.asked["id"])
+        vox.send(agent["id"], text, q)
+        self.last = agent["id"]
+        self.hud.show(f"→ {agent['name']}" + ("  (answer)" if q else ""), text, seconds=2.5)
+        print(f"\r{GREEN}→ {agent['name']}{OFF} {DIM}[{why}{', answer' if q else ''}]{OFF} {text}")
+        with open(vox.HOME / "routes.jsonl", "a") as f:
+            f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "to": agent["name"], "why": why, "answer": bool(q),
+                                "agents": len(self.ctx.get("agents", [])), "look_ms": self.ctx.get("look_ms"), "text": text}) + "\n")
+        return q
 
     def start(self, at: float) -> None:
         try:
@@ -284,22 +362,30 @@ class Daemon:
         if self.listening:
             return self.listen_for_answer()
         self.show_questions()
+        if self.unsent:
+            if time.perf_counter() - self.unsent["at"] > 10:
+                self.drop_unsent()
+                self.hud.show("not sent", seconds=2)
+            return
         if not self.voice or self.stream:  # the person is dictating: the reply waits
             return
         if self.speaking:
             if not self.voice.playing:
                 self.end_reply(cut=self.voice.stopped)
             return
-        muted = vox.MUTED.exists()
-        for m in vox.load(vox.SPEECH):
+        updates = vox.load(vox.SPEECH)
+        questions = [q for q in vox.load(vox.QUESTIONS) if q["id"] not in self.spoken]
+        if not updates and not questions:
+            return
+        agents = vox.running()
+        kind, m = routing.next_to_speak(updates, questions, focused_agent(agents))
+        if kind == "update":
             Path(m["_path"]).unlink(missing_ok=True)
-            if not muted:
-                return self.speak(m | {"kind": "update"})
-        for q in vox.load(vox.QUESTIONS):
-            if q["id"] not in self.spoken:
-                self.spoken.add(q["id"])
-                if not muted:
-                    return self.speak(q | {"kind": "question"})
+        else:
+            self.spoken.add(m["id"])
+        agent = next((a for a in agents if a["id"] == m["agent"]), None)
+        if agent and not vox.MUTED.exists():  # a closed session has nothing more to say
+            self.speak(m | {"kind": kind, "name": agent["name"], "voice": agent["voice"], "several": len(agents) > 1})
 
     def speak(self, m: dict) -> None:
         self.speaking = m
@@ -307,12 +393,21 @@ class Daemon:
             self.asked = m
         opens = m["kind"] == "question" and "--no-open-mic" not in sys.argv
         print(f"{YELLOW}♪ {m['name']}:{OFF} {m['text']}")
-        self.voice.play(m["text"], then=TALK_NOW if opens else None)
+        self.hud.show(f"♪ {m['name']}", m["text"])
+        who = vox.settings()["who"]
+        words = m["text"]
+        if m["several"] and who in ("name", "both"):
+            words = f"{m['name']} {'asks' if opens or m['kind'] == 'question' else 'here'}: {words}"
+        self.voice.play(words, then=TALK_NOW if opens else None,
+                        voice=m["voice"] if m["several"] and who in ("voice", "both") else None)
 
     def end_reply(self, cut: bool) -> None:
         m, self.speaking = self.speaking, None
         if not m:
             return
+        self.spoke = (m["agent"], m["kind"], time.perf_counter())
+        if not cut:
+            self.hud.hide()
         v = self.voice
         v.close()
         first = v.first and round((v.first - v.asked) * 1000)
@@ -323,7 +418,9 @@ class Daemon:
                 "played_s": round(v.played / 24000, 1), "cut": cut}) + "\n")
         print(f"{DIM}  {'cut off' if cut else 'spoken'} after {v.played / 24000:.1f} s, first sound {first} ms{OFF}")
         if m["kind"] == "question" and not cut and not self.stream and "--no-open-mic" not in sys.argv:
+            self.look()
             self.start(time.perf_counter())
+            self.hud.show(f"🎙 {m['name']} is listening", m["text"])
             self.vad.reset()
             self.listening = {"q": m, "fed": 0, "since": time.perf_counter(), "last": None}
 
@@ -345,6 +442,8 @@ class Daemon:
         self.listening = None
         if not pending or not s["last"]:
             self.close_mic()
+            self.hud.hide()
+            self.spoke = (s["q"]["agent"], "question", now)
             self.voice.play("", then=GOT_IT)
             print(f"\r{DIM}mic closed, {'nobody answered; hold both right keys to answer later' if pending else 'the Question is gone'}{OFF}")
             return
@@ -365,6 +464,7 @@ class Daemon:
 
     def finish(self, released: float, used: frozenset[int], hands_free: bool = False) -> None:
         audio = self.tail()
+        self.hud.hide()
         t_stop = time.perf_counter()
         if len(audio) < RATE * 0.3:
             print(f"\r{DIM}too short, ignored{OFF}")
@@ -381,12 +481,20 @@ class Daemon:
         mode = "inbox" if len(used) == 2 else "send" if R_OPT in used else "paste"
         note = ""
         if mode == "inbox":
-            agent, question = vox.route(self.asked)
-            if not agent:
+            if not self.ctx["agents"]:
                 print(f"\r{YELLOW}no agent is running with the plugin; heard:{OFF} {text}")
                 return
-            vox.send(agent, text, question)
-            note = f" -> {'answer to ' + question['name'] if question else agent[:8]}"
+            named, rest = routing.called(text, self.ctx["agents"])
+            t = self.target(named)
+            if t.agent:
+                self.deliver(t.agent, rest, t.why)
+                note = f" -> {t.agent['name']}"
+            else:
+                choices = t.choices[:9]
+                self.unsent = {"text": rest, "choices": choices, "at": time.perf_counter()}
+                self.picking = True
+                self.hud.show("who gets this? press a number", "   ".join(f"{i} {a['name']}" for i, a in enumerate(choices, 1)) + f"\n{rest}")
+                note = " -> waiting for a number"
             done = time.perf_counter()
         else:
             done = paste(text, enter=mode == "send")
@@ -413,6 +521,24 @@ class Daemon:
                      'display notification (item 2 of a) with title (item 1 of a) sound name "Ping"',
                      "-e", "end run", f"{q['name']} asks (hold both right keys)", q["text"]],
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def focused_agent(agents: list[dict]) -> str | None:
+    """The agent in the focused herdr pane. Other terminals aren't supported in this prototype."""
+    import AppKit
+
+    if "VOX_PROTO_FOCUS" in os.environ:  # for tests: a terminal id
+        pane = os.environ["VOX_PROTO_FOCUS"]
+    else:
+        app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        if not app or app.bundleIdentifier() != "dev.herdr.app":
+            return None
+        try:
+            out = subprocess.run(["herdr-app", "status"], capture_output=True, text=True, timeout=0.3).stdout
+            pane = json.loads(out).get("agent")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    return next((a["id"] for a in agents if pane and a.get("terminal") == pane), None)
 
 
 def paste(text: str, enter: bool) -> float:
@@ -464,7 +590,7 @@ def main() -> None:
     rec = load_model()
     if "bench" in sys.argv:
         return bench(rec)
-    d = Daemon(rec, Voice(option("--voice", "anna"), option("--model", "english"), vox.HOME))
+    d = Daemon(rec, Voice(option("--voice", "anna"), option("--model", "english"), Path.home() / ".vox-prototype-wipe-me"))
     d.voice.play("", then=GOT_IT)
     try:
         listen(d, d.work, __doc__.split("\n\n")[1])
@@ -484,7 +610,7 @@ def listen(d: Daemon, work, intro: str) -> None:
         print(f"{YELLOW}Allow this terminal under Privacy & Security > Accessibility, "
               f"then quit and reopen the terminal.{OFF}")
     d.tap = Q.CGEventTapCreate(
-        Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap, Q.kCGEventTapOptionListenOnly,
+        Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap, Q.kCGEventTapOptionDefault,
         Q.CGEventMaskBit(Q.kCGEventFlagsChanged) | Q.CGEventMaskBit(Q.kCGEventKeyDown),
         d.on_event, None)
     if not d.tap:
@@ -500,7 +626,8 @@ def listen(d: Daemon, work, intro: str) -> None:
     threading.Thread(target=work, daemon=True).start()
     try:
         while True:
-            Q.CFRunLoopRunInMode(Q.kCFRunLoopDefaultMode, 0.5, False)
+            Q.CFRunLoopRunInMode(Q.kCFRunLoopDefaultMode, 0.03, False)
+            d.hud.draw()
     except KeyboardInterrupt:
         pass
 

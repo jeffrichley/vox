@@ -1,5 +1,7 @@
 # PROTOTYPE: speak to Claude Code
 
+Several agents at once: see `ROUTING.md`.
+
 Throwaway code for [Prototype the speak-to-Claude-Code loop](https://github.com/jeffrichley/vox/issues/94). Never merged. Mac with Apple Silicon only.
 
 Needs [uv](https://docs.astral.sh/uv/) and Claude Code. Everything runs on your machine. Audio is not saved, unless you run the drill with `--save-audio`. Messages to an agent, Questions and timings are kept in `~/.vox-prototype-wipe-me`.
