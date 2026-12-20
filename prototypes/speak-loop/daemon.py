@@ -583,7 +583,7 @@ def paste(text: str, enter: bool) -> float:
 
 def main() -> None:
     vox.HOME.mkdir(exist_ok=True)
-    others = subprocess.run(["pgrep", "-f", "python.*daemon.py"], capture_output=True, text=True).stdout.split()
+    others = subprocess.run(["pgrep", "-f", r"^[^ ]*python[^ ]* [^ ]*daemon\.py"], capture_output=True, text=True).stdout.split()
     if any(int(p) != os.getpid() for p in others):
         sys.exit(f"{RED}another vox daemon is running and would hear the same keys: quit it first{OFF}")
     print("loading the speech model...")
