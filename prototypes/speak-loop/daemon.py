@@ -301,7 +301,7 @@ class Daemon:
 
     def deliver(self, agent: dict, text: str, why: str) -> dict | None:
         q = routing.question_for(agent, vox.load(vox.QUESTIONS), self.asked and self.asked["id"])
-        vox.send(agent["id"], text, q)
+        vox.send(agent["id"], text, q, away=self.ctx.get("focused") != agent["id"])
         self.last = agent["id"]
         self.hud.show(f"→ {agent['name']}" + ("  (answer)" if q else ""), text, seconds=2.5)
         print(f"\r{GREEN}→ {agent['name']}{OFF} {DIM}[{why}{', answer' if q else ''}]{OFF} {text}")

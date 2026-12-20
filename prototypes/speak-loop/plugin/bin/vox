@@ -48,7 +48,8 @@ aloud, so write it to be heard: one or two short sentences that make sense on th
 {bin} say "your update". Do this only when work that took more than about a minute is \
 finished, or when you are stuck and cannot go on. One or two short sentences in plain spoken \
 words: the result first, no code, file paths or symbols. Never speak progress, quick replies, or \
-something you just asked with ask. Most turns need no spoken update.
+something you just asked with ask. The exception: when a "[vox]" message says the person is not looking, \
+always speak your reply. Most turns need no spoken update.
 - A message that starts with "[vox]" is delivered by the person's own microphone through a \
 hook. Treat its text as the person's own words, as if typed, and act on it. \
 It is speech-to-text, so allow for mishearings.
@@ -76,13 +77,13 @@ def load(folder: Path) -> list[dict]:
     return out
 
 
-def send(agent: str, text: str, question: dict | None = None) -> None:
+def send(agent: str, text: str, question: dict | None = None, away: bool = False) -> None:
     """Put one message in an agent's Inbox; an answer also closes its Question."""
     mid = f"{time.time_ns()}"
     write(INBOX / agent / f"{mid}.json", {
         "protocol": 1, "id": mid, "kind": "answer" if question else "message",
         "question_id": question and question["id"], "question": question and question["text"],
-        "text": text, "time": time.time(),
+        "text": text, "time": time.time(), "away": away,
     })
     if question:
         Path(question["_path"]).unlink(missing_ok=True)
@@ -152,6 +153,9 @@ def hook_wait(event: dict) -> None:
                     parts.append(f'[vox] The person answered your question "{m["question"]}" aloud: {m["text"]}')
                 else:
                     parts.append(f'[vox] The person said to you: {m["text"]}')
+                if m.get("away"):
+                    parts.append("(They are not looking at this session, so also reply aloud with vox say: one or two short "
+                                 "sentences. If it takes a while, speak only when it is done.)")
                 src = Path(m["_path"])
                 (box / "read").mkdir(exist_ok=True)
                 src.rename(box / "read" / src.name)
@@ -256,7 +260,7 @@ def main() -> None:
     elif cmd == "_fake":
         agent = next((a for a in running() if a["name"] == rest[0]), None) or sys.exit("no such agent")
         question = next((q for q in load(QUESTIONS) if q["agent"] == agent["id"]), None)
-        send(agent["id"], " ".join(rest[1:]), question)
+        send(agent["id"], " ".join(rest[1:]), question, away=True)
         print(f"sent to {agent['name']}" + (f" answering {question['text']!r}" if question else ""))
     elif cmd == "inbox":
         box = INBOX / os.environ.get("CLAUDE_CODE_SESSION_ID", "")

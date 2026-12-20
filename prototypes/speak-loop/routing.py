@@ -119,7 +119,7 @@ def next_to_speak(updates: list[dict], questions: list[dict], focused: str | Non
 def unique_name(repo: str, tab: str | None, taken: set[str]) -> str:
     """The repo; if that is taken, repo plus tab name; else a number."""
     taken = {t.lower() for t in taken}
-    tries = [repo, *([f"{repo} {tab}"] if tab and not tab.isdigit() else []), *(f"{repo} {n}" for n in range(2, 99))]
+    tries = [repo, *([f"{repo} {tab}"] if tab and not tab.isdigit() and sound(repo) not in sound(tab) else []), *(f"{repo} {n}" for n in range(2, 99))]
     return next(t for t in tries if t.lower() not in taken)
 
 
