@@ -484,8 +484,12 @@ class Daemon:
             if not self.ctx["agents"]:
                 print(f"\r{YELLOW}no agent is running with the plugin; heard:{OFF} {text}")
                 return
-            named, rest = routing.called(text, self.ctx["agents"])
-            t = self.target(named)
+            if hands_free:  # an answer is for the agent that asked, whatever is on screen
+                asker = next((a for a in self.ctx["agents"] if a["id"] == self.asked["agent"]), None)
+                t, rest = routing.Target(asker, "answered"), text
+            else:
+                named, rest = routing.called(text, self.ctx["agents"])
+                t = self.target(named)
             if t.agent:
                 self.deliver(t.agent, rest, t.why)
                 note = f" -> {t.agent['name']}"

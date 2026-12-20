@@ -3,12 +3,13 @@
 Rules for a Dictation sent with both keys; the first that decides wins:
   1 picked   a number pressed while holding the keys
   2 named    "Travel, ..." / "hey travel ..." / "tell travel to ..."
-  3 asked    the agent whose Question was just spoken (or is being spoken)
-     spoke   the agent whose update was just spoken
-  4 focused  the agent in the focused pane
+  3 focused  the agent in the focused pane
+  4 asked    no agent in focus: the one whose Question was just spoken (or is being spoken)
+     spoke   the same for an update
   5 only     the only agent with a Question waiting, or the only agent running
   6 last     the agent talked to last (only with unsure=last)
   otherwise  nobody: show the list and let the person press a number
+An answer given hands-free, after a Question opened the mic, always goes to the agent that asked.
 """
 
 import re
@@ -20,7 +21,6 @@ DEFAULTS = {
     "unsure": "ask",  # no rule decides: ask | last
     "question_s": 30,  # how long a spoken Question keeps the next answer
     "update_s": 8,  # the same for an update
-    "first": "asked",  # when both apply: asked | focused
 }
 DIGITS = dict(zip("0123456789", "zero one two three four five six seven eight nine".split(), strict=True))
 LEADS = {"hey", "hi", "ok", "okay", "tell", "ask"}
@@ -84,15 +84,10 @@ def choose(agents: list[dict], questions: list[dict], *, picked: str | None = No
     ids = {a["id"] for a in pool}
     if len(named) == 1:
         return Target(named[0], "named")
-    rules = []
-    if spoke and spoke[0] in ids and spoke[2] <= settings["question_s" if spoke[1] == "question" else "update_s"]:
-        rules.append((spoke[0], "asked" if spoke[1] == "question" else "just spoke"))
     if focused in ids:
-        rules.append((focused, "focused"))
-    if settings["first"] == "focused":
-        rules.reverse()
-    if rules:
-        return Target(by_id[rules[0][0]], rules[0][1])
+        return Target(by_id[focused], "focused")
+    if spoke and spoke[0] in ids and spoke[2] <= settings["question_s" if spoke[1] == "question" else "update_s"]:
+        return Target(by_id[spoke[0]], "asked" if spoke[1] == "question" else "just spoke")
     asking = {q["agent"] for q in questions} & ids
     if len(asking) == 1:
         return Target(by_id[asking.pop()], "only one asking")
@@ -136,7 +131,7 @@ if __name__ == "__main__":  # ./routing.py: quick checks
     show(spoke=("3", "question", 5), focused="5")
     show(spoke=("3", "question", 50), focused="5")
     show(spoke=("3", "update", 5), focused="5")
-    show(spoke=("3", "question", 5), focused="5", settings=DEFAULTS | {"first": "focused"})
+    show(spoke=("3", "question", 5))
     show(questions=q)
     show()
     show(last="4", settings=DEFAULTS | {"unsure": "last"})

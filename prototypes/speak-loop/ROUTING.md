@@ -23,10 +23,12 @@ A label on screen shows who, and why, before you talk. The first rule that fits 
 
 1. **picked**: press its number while holding the keys
 2. **named**: start with "Travel, ...", "hey travel ..." or "tell travel to ..."
-3. **asked / just spoke**: the agent whose Question ended under 30 s ago, or whose update ended under 8 s ago
-4. **focused**: the agent in the focused pane
+3. **focused**: the agent in the focused pane, even if another one just spoke
+4. **asked / just spoke**: with no agent in focus, the one whose Question ended under 30 s ago, or whose update ended under 8 s ago
 5. **only one**: the only agent with a Question waiting, or the only one running
 6. otherwise vox keeps your words for 10 s and asks for a number
+
+An answer without keys, after a Question opens the mic, always goes to the agent that asked.
 
 If that agent has a Question waiting, your words answer it.
 
@@ -43,9 +45,8 @@ One at a time. Questions before updates, the focused agent first, then the oldes
 | | |
 |---|---|
 | `$V set who voice` | a voice per agent instead of the name (`name`, `voice`, `both`, `none`) |
-| `$V set first focused` | the focused agent beats the one that just asked (`asked`, `focused`) |
 | `$V set unsure last` | no rule fits: the agent you talked to last, instead of asking (`ask`, `last`) |
-| `$V set question_s 30`, `update_s 8` | how long rule 3 lasts |
+| `$V set question_s 30`, `update_s 8` | how long rule 4 lasts |
 | `$V agents` | who is running |
 
 Every routed message and the rule that chose it goes to `routes.jsonl` in the state folder.
