@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS messages (
     delivered_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS messages_by_agent ON messages (agent_id, seq);
+CREATE TABLE IF NOT EXISTS questions (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    agent_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    state TEXT NOT NULL DEFAULT 'pending'
+);
 """
 
 
@@ -53,6 +62,17 @@ class Agent:
     folder: str
     tty: str | None
     env: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Question:
+    """A Question an agent asked, still waiting for its answer."""
+
+    id: str
+    agent_id: str
+    text: str
+    time: datetime
+    expires_at: datetime | None = None
 
 
 def _stamp(moment: datetime) -> int:
@@ -235,6 +255,54 @@ class AgentStore:
                 [(_stamp(now), message_id) for message_id in message_ids],
             )
 
+    # --- questions -----------------------------------------------------------
+
+    def add_question(
+        self, agent_id: str, text: str, now: datetime, timeout_seconds: float
+    ) -> Question:
+        """Queue a Question; `timeout_seconds` of 0 means it never expires."""
+        expires = now + timedelta(seconds=timeout_seconds) if timeout_seconds else None
+        question = Question(uuid4().hex[:8], agent_id, text, now, expires)
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO questions (id, agent_id, text, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (
+                    question.id,
+                    agent_id,
+                    text,
+                    _stamp(now),
+                    _stamp(expires) if expires else None,
+                ),
+            )
+        return question
+
+    def pending_questions(self) -> list[Question]:
+        """Every Question still waiting, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM questions WHERE state = 'pending' ORDER BY seq"
+            ).fetchall()
+        return [
+            Question(
+                id=row["id"],
+                agent_id=row["agent_id"],
+                text=row["text"],
+                time=_moment(row["created_at"]),
+                expires_at=_moment(row["expires_at"]) if row["expires_at"] else None,
+            )
+            for row in rows
+        ]
+
+    def close_question(self, question_id: str, state: str) -> bool:
+        """Mark a pending Question answered, cancelled or expired; False if it was not pending."""
+        with self._lock, self._db:
+            done = self._db.execute(
+                "UPDATE questions SET state = ? WHERE id = ? AND state = 'pending'",
+                (state, question_id),
+            )
+        return done.rowcount > 0
+
     def purge(self, now: datetime, lifetime_days: int) -> None:
         """Delete messages older than the lifetime, and sessions closed that long."""
         cutoff = _stamp(now - timedelta(days=lifetime_days))
@@ -245,4 +313,5 @@ class AgentStore:
                 " (SELECT id FROM agents WHERE closed_at < ?)",
                 (cutoff,),
             )
+            self._db.execute("DELETE FROM questions WHERE created_at < ?", (cutoff,))
             self._db.execute("DELETE FROM agents WHERE closed_at < ?", (cutoff,))

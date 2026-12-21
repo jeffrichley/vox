@@ -100,6 +100,8 @@ def status(*, as_json: JsonFlag = False) -> None:
         f"Daemon running (pid {reply['daemon']['pid']}), mic {reply['mic']}, {state}, "
         f"{reply['pending_questions']} pending Questions"
     )
+    for question in reply["questions"]:
+        console.print(f"  {question['agent']} asks: {question['text']}", markup=False)
     if reply["settings_error"]:
         err_console.print(
             f"Settings error, running the last good settings: {reply['settings_error']}",
@@ -231,6 +233,30 @@ def inbox(
         return
     for message in reply["messages"]:
         console.print(f"[{message['kind']}] {message['text']}", markup=False)
+
+
+@app.command()
+def ask(
+    text: Annotated[str, typer.Argument(help="The Question, one or two sentences.")],
+    agent: AgentOption,
+    timeout: Annotated[
+        float | None,
+        typer.Option(help="Seconds until it expires; default off, 0 never."),
+    ] = None,
+    *,
+    as_json: JsonFlag = False,
+) -> None:
+    """Ask the person a Question and keep working; prints the question ID."""
+    reply = request("ask", as_json, {"agent": agent, "text": text, "timeout": timeout})
+    typer.echo(json.dumps(reply) if as_json else reply["question_id"])
+
+
+@app.command()
+def cancel(question: str, *, as_json: JsonFlag = False) -> None:
+    """Withdraw a Question that no longer matters."""
+    reply = request("cancel", as_json, {"question": question})
+    if as_json:
+        typer.echo(json.dumps(reply))
 
 
 def _show(value: object) -> str:

@@ -131,6 +131,17 @@ class DaemonInfo(BaseModel):
     pid: int
 
 
+class PendingQuestion(BaseModel):
+    """A Question waiting for its answer."""
+
+    id: str
+    agent_id: str
+    agent: str
+    text: str
+    time: datetime
+    expires_at: datetime | None = None
+
+
 class StatusReply(Reply):
     """The Daemon's state: Daemon, mic, mute and pending Questions."""
 
@@ -139,6 +150,7 @@ class StatusReply(Reply):
     mic: Literal["idle", "recording"]
     muted: bool
     pending_questions: int
+    questions: list[PendingQuestion] = Field(default_factory=list)
     settings_error: str | None = None
     settings_warnings: list[str] = Field(default_factory=list)
     update_available: str | None = None
@@ -278,3 +290,34 @@ class InboxReply(Reply):
     """The messages read, oldest first; empty when a wait timed out."""
 
     messages: list[InboxMessage]
+
+
+class AskArgs(_Args):
+    """A Question to put to the person."""
+
+    agent: str = Field(description="The agent ID from `register`.")
+    text: str = Field(min_length=1, description="The Question, one or two sentences.")
+    timeout: float | None = Field(
+        default=None,
+        ge=0,
+        description="Seconds until an unanswered Question expires; 0 never; "
+        "default is the `[questions]` setting (off).",
+    )
+
+
+class AskReply(Reply):
+    """The Question is queued; its answer arrives in the agent's Inbox."""
+
+    question_id: str
+
+
+class CancelArgs(_Args):
+    """The Question to withdraw."""
+
+    question: str = Field(description="The question ID from `ask`.")
+
+
+class CancelReply(Reply):
+    """The Question was withdrawn."""
+
+    question_id: str
