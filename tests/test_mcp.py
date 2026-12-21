@@ -1,0 +1,73 @@
+import json
+from pathlib import Path
+
+import anyio
+import pytest
+from mcp.client import Client
+from mcp.types import CallToolResult, TextContent
+from typer.testing import CliRunner
+
+from tests.helpers import DaemonThread
+from vox.cli import app
+from vox.connection import Endpoint
+from vox.daemon import OPERATIONS
+from vox.mcp_surface import build_server
+
+
+def call_tool(name: str) -> CallToolResult:
+    async def run() -> CallToolResult:
+        async with Client(build_server()) as client:
+            return await client.call_tool(name, {})
+
+    return anyio.run(run)
+
+
+def tool_names() -> set[str]:
+    async def run() -> set[str]:
+        async with Client(build_server()) as client:
+            return {tool.name for tool in (await client.list_tools()).tools}
+
+    return anyio.run(run)
+
+
+def payload(result: CallToolResult) -> dict[str, object]:
+    content = result.content[0]
+    assert isinstance(content, TextContent)
+    return json.loads(content.text)  # type: ignore[no-any-return]
+
+
+def test_offers_vox_status() -> None:
+    assert "vox_status" in tool_names()
+
+
+def test_offers_a_tool_for_every_registered_operation() -> None:
+    assert tool_names() == {f"vox_{op}" for op in OPERATIONS}
+
+
+def test_vox_status_matches_the_cli_json(cli: CliRunner, daemon: DaemonThread) -> None:
+    result = call_tool("vox_status")
+    assert not result.is_error
+    assert payload(result) == json.loads(cli.invoke(app, ["status", "--json"]).output)
+
+
+def test_a_failure_is_a_tool_error_with_the_cli_error_json(cli: CliRunner) -> None:
+    result = call_tool("vox_status")
+    assert result.is_error
+    assert payload(result) == json.loads(cli.invoke(app, ["status", "--json"]).output)
+    assert payload(result)["error"]["kind"] == "daemon_not_running"  # type: ignore[index]
+
+
+def test_an_unknown_tool_is_a_tool_error() -> None:
+    result = call_tool("vox_nope")
+    assert result.is_error
+    assert payload(result)["error"]["kind"] == "invalid_request"  # type: ignore[index]
+
+
+def test_it_never_starts_the_daemon(vox_home: Path) -> None:
+    call_tool("vox_status")
+    with pytest.raises((OSError, ValueError)):
+        Endpoint.for_home(vox_home).connect()
+
+
+def test_vox_mcp_is_a_command(cli: CliRunner) -> None:
+    assert "mcp" in cli.invoke(app, ["--help"]).output
