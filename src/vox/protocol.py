@@ -232,6 +232,28 @@ class RegisterArgs(_Args):
     env: dict[str, str] = Field(
         default_factory=dict, description="The terminal's environment variables."
     )
+    pid: int | None = Field(
+        default=None,
+        description="A process of the agent or under it; vox finds the app it runs in.",
+    )
+
+
+class RenameArgs(_Args):
+    """What to call an agent."""
+
+    agent: str = Field(description="The agent ID from `register`.")
+    name: str = Field(
+        min_length=1,
+        max_length=40,
+        description="The name the person can say; vox adds a number if it is taken.",
+    )
+
+
+class RenameReply(Reply):
+    """The agent's name now."""
+
+    agent_id: str
+    name: str
 
 
 class UnregisterArgs(_Args):

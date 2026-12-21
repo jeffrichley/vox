@@ -1,12 +1,14 @@
 import pytest
 
 from vox.hotkeys import (
+    AgentKeysDown,
     Begin,
     Cancel,
     ChordError,
     Finish,
     HotkeyMachine,
     Mode,
+    Pick,
     parse_chord,
 )
 
@@ -104,3 +106,50 @@ def test_a_begin_that_fails_leaves_the_keys_ignored_until_released() -> None:
     m.aborted()
     assert m.feed("right_command", False) == []
     assert m.feed("right_command", True) == [Begin()]
+
+
+def test_the_agent_keys_all_down_ask_for_a_look_at_the_focus() -> None:
+    m = machine()
+    assert m.feed("right_command", True) == [Begin()]
+    assert m.feed("right_option", True) == [AgentKeysDown()]
+
+
+def test_a_single_agent_key_looks_at_once() -> None:
+    m = HotkeyMachine(
+        paste=parse_chord("right_command"),
+        paste_and_enter=parse_chord("right_option"),
+        agent=parse_chord("right_control"),
+        toggle=parse_chord("f5"),
+    )
+    assert m.feed("right_control", True) == [Begin(), AgentKeysDown()]
+
+
+def test_a_number_key_with_the_agent_keys_held_picks_that_agent_and_still_finishes() -> (
+    None
+):
+    m = machine()
+    m.feed("right_command", True)
+    m.feed("right_option", True)
+    assert m.feed("3", True) == [Pick(3)]
+    assert m.feed("3", False) == []
+    assert m.feed("right_option", False) == []
+    assert m.feed("right_command", False) == [Finish(Mode.AGENT)]
+
+
+def test_a_number_key_without_the_agent_keys_cancels_like_any_other_key() -> None:
+    m = machine()
+    m.feed("right_command", True)
+    assert m.feed("3", True) == [Cancel()]
+
+
+def test_number_keys_can_be_switched_off() -> None:
+    m = HotkeyMachine(
+        paste=parse_chord("right_command"),
+        paste_and_enter=parse_chord("right_option"),
+        agent=parse_chord("right_command+right_option"),
+        toggle=parse_chord("right_control"),
+        number_keys=False,
+    )
+    m.feed("right_command", True)
+    m.feed("right_option", True)
+    assert m.feed("3", True) == [Cancel()]

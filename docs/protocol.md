@@ -91,15 +91,22 @@ Agent access is off until the person allows it once, with
 `agents_not_allowed`. An agent reads only the messages addressed to it.
 
 - `vox agent register [--session S] [--harness H] [--folder F] [--tty T]` /
-  `vox_register {session, harness, folder, tty, env}` →
+  `vox_register {session, harness, folder, tty, env, pid}` →
   `{agent_id, name, resumed, delivery}`. The same `harness` + `session` gets the same
   agent ID and Inbox back (`resumed: true`). The Daemon names agents after the folder
   (`vox`, then `vox 2`); a closed session keeps its name. `delivery` is how the
   harness's adapter reaches the session (`wakes_idle`, `mid_turn`, `wait_only`), or
-  null when no adapter serves it. Schemas: [`register.json`](../schemas/register.json),
+  null when no adapter serves it. `vox agent register` sends its own process ID as
+  `pid`; the Daemon keeps that process's parents so the generic terminal fallback can
+  tell which app the agent runs under. Schemas: [`register.json`](../schemas/register.json),
   [`register_args.json`](../schemas/register_args.json).
 - `vox agent unregister AGENT` / `vox_unregister {agent}` → `{agent_id}`: the session
   closed; its messages wait for it to resume.
+- `vox agent rename NAME --agent AGENT` / `vox_rename {agent, name}` →
+  `{agent_id, name}`: call this agent `NAME` (an agent runs it when the person says
+  "call yourself docs"). A name another agent has gets a number (`docs 2`); the reply
+  holds the name set. Schemas: [`rename.json`](../schemas/rename.json),
+  [`rename_args.json`](../schemas/rename_args.json).
 - `vox inbox --agent AGENT [--wait] [--timeout S] [--all]` /
   `vox_inbox {agent, wait, timeout, all}` → `{messages: [{id, kind, question_id, text,
   time}]}`. `kind` is `answer`, `message` or `expired`. Reading marks messages
@@ -135,8 +142,39 @@ ID then fails `unknown_agent`. Each operation's arguments have a JSON Schema,
   Schemas: [`cancel.json`](../schemas/cancel.json), [`cancel_args.json`](../schemas/cancel_args.json).
 
 Questions queue in the Daemon (oldest answered first), survive a restart and are
-deleted after `[inbox] message_lifetime_days`. Both agent keys with no Question
-waiting do nothing yet.
+deleted after `[inbox] message_lifetime_days`. Both agent keys send the words where
+"Routing" below says; an agent with a Question waiting gets them as its answer.
+
+## Routing
+
+Both agent keys (`keys.agent`) send a Dictation to one agent. The first rule that
+decides wins, and each is a `[routing]` setting:
+
+1. a number key pressed while the keys are held (`keys.number_keys`) picks the agent
+   with that number, 1 to 9 in the order agents registered;
+2. a name said first ("Travel, ...", "hey travel ...", "tell travel to ...",
+   `routing.spoken_names`), matched by sound but strictly (`routing.name_matching`):
+   "Puka" reaches `pooka`, "Vox, stop" reaches `vox` and not `vox 2`. The name is cut
+   from the words. `routing.spoken_name_beats_focus` false puts the focus first;
+3. the agent in focus (`routing.use_focus`), read once when the keys go down, asked of
+   each switched-on Terminal adapter in order; the first that knows decides;
+4. with none in focus: the agent that just spoke, within
+   `routing.question_target_seconds` (30) of a Question or `routing.update_target_seconds`
+   (8) of an update (`use_just_spoke`), else the only agent with a Question waiting
+   (`use_only_asking`), else the only agent running (`use_only_running`);
+5. else vox keeps the words for `routing.unsent_seconds` (10) and shows the numbered
+   list. Hold the agent keys and press a number, or say a name alone, to send them.
+   `routing.unsure = last` sends them to the agent talked to last instead.
+
+Whoever is chosen, its oldest waiting Question takes the words as its answer; with
+none they arrive as a `message`. While the keys are held an on-screen label shows the
+target, the Question it answers and every agent's number and name.
+
+A Terminal adapter's `focused()` returns `{kind, pane_id, tty, pid}` or null. The Daemon
+matches `tty` against the agent's registered tty, `pane_id` against the values of the
+terminal environment variables it registered, and (when the terminal gives neither, as
+the generic fallback does with only the front app's `pid`) `pid` against the agent's
+process parents. A match of several agents, or none, is no agent in focus.
 
 ## Errors
 

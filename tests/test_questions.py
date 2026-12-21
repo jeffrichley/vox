@@ -98,12 +98,13 @@ def test_nothing_heard_leaves_the_question_pending(
     assert ok(cli, "status")["pending_questions"] == 1
 
 
-def test_agent_keys_with_no_question_deliver_nothing(
+def test_agent_keys_with_no_question_send_the_words_to_the_only_agent(
     cli: CliRunner, agent: str, fakes: FakeEngine
 ) -> None:
     answer_with_keys(fakes, "hello")
-    wait_for(lambda: not fakes.audio_in.recording)
-    assert ok(cli, "inbox", "--agent", agent)["messages"] == []
+    wait_for(lambda: ok(cli, "inbox", "--agent", agent, "--all")["messages"])
+    [message] = ok(cli, "inbox", "--agent", agent, "--all")["messages"]
+    assert (message["kind"], message["text"]) == ("message", "hello")
     assert fakes.paste.pasted == []
 
 

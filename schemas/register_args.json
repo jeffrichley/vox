@@ -61,6 +61,19 @@
       "description": "The terminal's environment variables.",
       "title": "Env",
       "type": "object"
+    },
+    "pid": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "A process of the agent or under it; vox finds the app it runs in.",
+      "title": "Pid"
     }
   },
   "title": "RegisterArgs",

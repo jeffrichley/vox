@@ -219,12 +219,25 @@ def agent_register(  # noqa: PLR0913  # each CLI option is a parameter
             "folder": os.getcwd() if folder is None else folder,
             "tty": tty,
             "env": dict(item.split("=", 1) for item in env or [] if "=" in item),
+            "pid": os.getpid(),
         },
     )
     if as_json:
         typer.echo(json.dumps(reply))
         return
     console.print(f"{reply['agent_id']} ({reply['name']})", markup=False)
+
+
+@agent_app.command(name="rename")
+def agent_rename(
+    name: Annotated[str, typer.Argument(help="What the person calls this agent.")],
+    agent: AgentOption,
+    *,
+    as_json: JsonFlag = False,
+) -> None:
+    """Rename this agent, when the person tells it a name ("call yourself docs")."""
+    reply = request("rename", as_json, {"agent": agent, "name": name})
+    typer.echo(json.dumps(reply) if as_json else reply["name"])
 
 
 @agent_app.command(name="unregister")

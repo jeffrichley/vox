@@ -38,11 +38,13 @@ from vox.engine import (
 )
 from vox.hotkeys import (
     Action,
+    AgentKeysDown,
     Begin,
     Cancel,
     Finish,
     HotkeyMachine,
     Mode,
+    Pick,
     parse_chord,
 )
 from vox.mute import MuteState
@@ -66,6 +68,8 @@ from vox.protocol import (
     ProtocolError,
     RegisterArgs,
     RegisterReply,
+    RenameArgs,
+    RenameReply,
     Reply,
     Request,
     SayArgs,
@@ -77,6 +81,7 @@ from vox.protocol import (
     UnregisterArgs,
     UnregisterReply,
 )
+from vox.router import Look, Router
 from vox.settings import (
     AGENT_PREFIX,
     ChangeEvent,
@@ -203,6 +208,9 @@ class Daemon:
         """Speaks what agents say, one reply at a time."""
         self._waiters: dict[str, set[asyncio.Event]] = {}
         self._closing = False
+        self.router = Router(engine, self.agents, self.settings)
+        """Who the agent keys send words to."""
+        self._look: Look | None = None
         self.settings.subscribe(self._announce_agent_change)
         self.settings.subscribe(self._voice_changed)
         self._keys = self._key_machine()
@@ -215,6 +223,7 @@ class Daemon:
             paste_and_enter=parse_chord(keys.paste_and_enter),
             agent=parse_chord(keys.agent),
             toggle=parse_chord(keys.toggle),
+            number_keys=keys.number_keys,
         )
 
     def begin_dictation(self) -> str:
@@ -237,6 +246,7 @@ class Daemon:
     def cancel_dictation(self) -> None:
         """Drop the running Dictation and what it heard."""
         self.dictation_id = None
+        self._put_down_look()
         self.engine.audio_in.stop()
         self.engine.display.indicator(False)
         while self.engine.audio_in.read():
@@ -314,8 +324,12 @@ class Daemon:
                 self.begin_dictation()
             case Cancel():
                 self.cancel_dictation()
+            case AgentKeysDown():
+                await self._note_focus()
+            case Pick(number=number):
+                self._pick(number)
             case Finish(mode=Mode.AGENT):
-                await self._answer_by_keys()
+                await self._send_by_keys()
             case Finish(mode=mode):
                 _, text = await self.end_dictation()
                 if not text:
@@ -324,13 +338,11 @@ class Daemon:
                 enter = mode is Mode.PASTE_AND_ENTER
                 await asyncio.to_thread(self.engine.paste.paste, text, enter=enter)
 
-    def question_to_answer(self) -> Question | None:
-        """The Question the agent keys answer now: the oldest one waiting.
+    # --- routing -------------------------------------------------------------
 
-        The one place that picks; routing by focus or by name (#133) replaces it.
-        """
-        pending = self.agents.pending_questions()
-        return pending[0] if pending else None
+    def note_spoke(self, agent_id: str, kind: str, *, speaking: bool = False) -> None:
+        """Record that vox spoke a Question or update for the agent (see `Router`)."""
+        self.router.note_spoke(agent_id, kind, speaking=speaking)
 
     async def _listen_for_answer(self, spoken: Utterance) -> None:
         """Hear the answer to the open-mic Question just spoken, then deliver it.
@@ -410,16 +422,81 @@ class Daemon:
         text = await asyncio.to_thread(self.engine.speech_to_text.transcribe, speech)
         return self.clean(text)
 
-    async def _answer_by_keys(self) -> None:
-        question = self.question_to_answer()
-        if question is None:
-            self.cancel_dictation()  # nothing to answer; routing (#133) may use it
+    def _asking(self) -> dict[str, str]:
+        """Each agent with a Question waiting, to the text of its oldest."""
+        asking: dict[str, str] = {}
+        for question in self.agents.pending_questions():
+            asking.setdefault(question.agent_id, question.text)
+        return asking
+
+    async def _note_focus(self) -> None:
+        """The agent keys went down: note who is in focus and show where words would go."""
+        if self.dictation_id is None:
+            return
+        self._look = await asyncio.to_thread(self.router.look)
+        self._show_label()
+
+    def _show_label(self) -> None:
+        if self._look:
+            text, detail = self.router.describe(self._look, self._asking())
+            self.engine.display.label(text, detail or None)
+
+    def _pick(self, number: int) -> None:
+        if self._look is None:
+            return
+        if self.router.pick(self._look, number) is None:
+            self.engine.display.notice(f"no agent has number {number}")
+            return
+        self._show_label()
+
+    def _put_down_look(self) -> None:
+        if self._look is not None:
+            self._look = None
+            self.engine.display.label(None)
+
+    async def _send_by_keys(self) -> None:
+        """The agent keys came up: send the words where the routing rules say."""
+        look = self._look
+        if look is None:  # the keys came up before focus could be read
+            look = await asyncio.to_thread(self.router.look)
+            self._look = look
+        if look.picked and self.router.has_unsent():
+            self.cancel_dictation()  # a number for words already kept: no new speech
+            kept = self.router.take_unsent()
+            agent = self.agents.get(look.picked)
+            if kept and agent:
+                await self._deliver(agent, kept)
             return
         _, text = await self.end_dictation()
+        self._put_down_look()
         if not text:
-            self.engine.display.notice("vox heard nothing; the Question is still open")
+            self.engine.display.notice("vox heard nothing")
             return
-        await self.answer_question(question, text)
+        named, rest = self.router.called(look, text)
+        target = self.router.target(look, set(self._asking()), named)
+        said = text
+        if target.agent in named:  # the name was a call: it is not part of the words
+            said = rest or self.router.take_unsent() or text
+        if target.agent is None:
+            self.router.keep(said)
+            self.engine.display.label(
+                "→ who? say a name or press a number",
+                "   ".join(f"{n} {a.name}" for n, a in enumerate(target.choices, 1)),
+            )
+            return
+        await self._deliver(target.agent, said)
+
+    async def _deliver(self, agent: Agent, text: str) -> None:
+        """Give the words to `agent`: as the answer to its oldest Question, else a message."""
+        self.router.last = agent.id
+        question = next(
+            (q for q in self.agents.pending_questions() if q.agent_id == agent.id), None
+        )
+        if question:
+            await self.answer_question(question, text)
+        else:
+            await self.post(agent.id, "message", text)
+        self.engine.display.notice(f"→ {agent.name}")
 
     async def answer_question(self, question: Question, text: str) -> None:
         """Deliver `text` to the agent that asked, as the answer."""
@@ -930,6 +1007,9 @@ async def register(daemon: Daemon, args: RegisterArgs) -> RegisterReply:
         folder=args.folder or "",
         tty=args.tty,
         env=args.env,
+        lineage=await asyncio.to_thread(daemon.engine.processes.lineage, args.pid)
+        if args.pid
+        else [],
     )
     adapter = daemon.adapter_for(agent)
     if adapter:
@@ -946,6 +1026,16 @@ async def register(daemon: Daemon, args: RegisterArgs) -> RegisterReply:
         if adapter
         else None,
     )
+
+
+@operation("rename", reply=RenameReply, args=RenameArgs)
+async def rename(daemon: Daemon, args: RenameArgs) -> RenameReply:
+    """Rename this agent when the person tells you a name ("call yourself docs"); vox adds a number if another agent has it, and replies with the name it set."""
+    daemon.require_agents_allowed()
+    agent = daemon.agent_for(args.agent)
+    named = daemon.agents.rename(agent.id, args.name.strip() or agent.name)
+    daemon.engine.display.notice(f"{agent.name} is now called {named.name}")
+    return RenameReply(agent_id=named.id, name=named.name)
 
 
 @operation("unregister", reply=UnregisterReply, args=UnregisterArgs)
