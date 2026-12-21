@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "description": "The Question to withdraw.",
+  "properties": {
+    "question": {
+      "description": "The question ID from `ask`.",
+      "title": "Question",
+      "type": "string"
+    }
+  },
+  "required": [
+    "question"
+  ],
+  "title": "CancelArgs",
+  "type": "object"
+}
