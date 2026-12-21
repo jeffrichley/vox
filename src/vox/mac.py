@@ -291,3 +291,12 @@ def mac_front_pid() -> int | None:
 
     app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
     return int(app.processIdentifier()) if app else None
+
+
+def mac_front_bundle() -> str | None:
+    """The bundle ID of the app in front, if the Mac says."""
+    import AppKit  # noqa: PLC0415
+
+    app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    bundle = app.bundleIdentifier() if app else None
+    return str(bundle) if bundle else None

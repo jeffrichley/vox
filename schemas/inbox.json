@@ -36,6 +36,11 @@
           "format": "date-time",
           "title": "Time",
           "type": "string"
+        },
+        "reply_aloud": {
+          "default": false,
+          "title": "Reply Aloud",
+          "type": "boolean"
         }
       },
       "required": [

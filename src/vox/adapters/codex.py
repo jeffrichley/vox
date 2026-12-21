@@ -65,7 +65,7 @@ class CodexAdapter:
             "--thread",
             agent.session,
             "--message",
-            f"[vox {message.kind}] {message.text}",
+            f"[vox {message.kind}] {message.heard}",
         ]
         try:
             done = subprocess.run(

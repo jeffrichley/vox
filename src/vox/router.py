@@ -85,6 +85,10 @@ class Router:
             spoke = Spoke(self._spoke.agent_id, self._spoke.kind, ago)
         return Look(agents, self._focused(agents), spoke)
 
+    def focused_agent(self) -> str | None:
+        """The ID of the agent in focus now, or None. May block briefly."""
+        return self._focused(self._agents.running())
+
     def _focused(self, agents: list[Agent]) -> str | None:
         settings = self._settings.current
         for terminal in self._engine.terminals:

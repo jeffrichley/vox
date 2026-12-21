@@ -48,7 +48,7 @@ class OpenCodeAdapter:
             f"{base.rstrip('/')}/api/session/{agent.session}/synthetic",
             data=json.dumps(
                 {
-                    "text": message.text,
+                    "text": message.heard,
                     "delivery": "steer",
                     "resume": True,
                     "id": message.id,

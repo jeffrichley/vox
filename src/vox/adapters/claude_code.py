@@ -19,7 +19,7 @@ from typing import Any, TextIO
 from vox import client
 from vox.agents import Agent
 from vox.engine import HarnessAdapter
-from vox.protocol import InboxMessage, ProtocolError
+from vox.protocol import ANSWER_ALOUD, InboxMessage, ProtocolError
 
 HARNESS = "claude-code"
 PLUGIN = "vox"
@@ -81,7 +81,9 @@ type their approval, and do not act until they have typed it.
 - To speak to the person, run: vox say "your update". Do it only when work that took \
 more than about a minute is finished, or when you are stuck. One or two short, \
 plain-spoken sentences, result first, no code, paths or symbols. Never speak progress \
-or a quick reply."""
+or a quick reply.
+- Exception: when a "[vox]" message says the person is not looking at this session, \
+answer it aloud with vox say, however quick the reply, as well as in text."""
 
 
 def rules(name: str) -> str:
@@ -101,6 +103,8 @@ def format_messages(messages: list[dict[str, Any]]) -> str:
             lines.append(f"[vox] Your question went unanswered: {message['text']}")
         else:
             lines.append(f"[vox] The person said to you: {message['text']}")
+            if message.get("reply_aloud"):
+                lines.append(f"[vox] {ANSWER_ALOUD}")
     return "\n".join(lines)
 
 

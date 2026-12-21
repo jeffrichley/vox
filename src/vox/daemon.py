@@ -213,6 +213,10 @@ class Daemon:
             mic_off=self._close_mic,
             mic_on=self._reopen_mic,
             on_error=self._speech_failed,
+            order=lambda: self.settings.current.speaking.order,
+            focused=self._focused_agent,
+            on_start=self._started_speaking,
+            on_end=self._stopped_speaking,
             listen=self._listen_for_answer,
         )
         """Speaks what agents say, one reply at a time."""
@@ -404,6 +408,19 @@ class Daemon:
         """Record that vox spoke a Question or update for the agent (see `Router`)."""
         self.router.note_spoke(agent_id, kind, speaking=speaking)
 
+    def _focused_agent(self) -> str | None:
+        return self.router.focused_agent()
+
+    def _started_speaking(self, utterance: Utterance) -> None:
+        """Show who is speaking and keep the routing window open while they do."""
+        agent = self.agents.get(utterance.agent_id)
+        if agent:
+            self.engine.display.notice(f"{agent.name}: {utterance.kind}")
+        self.note_spoke(utterance.agent_id, utterance.kind, speaking=True)
+
+    def _stopped_speaking(self, utterance: Utterance) -> None:
+        self.note_spoke(utterance.agent_id, utterance.kind)
+
     async def _listen_for_answer(self, spoken: Utterance) -> None:
         """Hear the answer to the open-mic Question just spoken, then deliver it.
 
@@ -525,7 +542,7 @@ class Daemon:
             kept = self.router.take_unsent()
             agent = self.agents.get(look.picked)
             if kept and agent:
-                await self._deliver(agent, kept)
+                await self._deliver(agent, kept, focused=look.focused)
             return
         _, text = await self.end_dictation()
         self._put_down_look()
@@ -544,10 +561,26 @@ class Daemon:
                 "   ".join(f"{n} {a.name}" for n, a in enumerate(target.choices, 1)),
             )
             return
-        await self._deliver(target.agent, said)
+        await self._deliver(target.agent, said, focused=look.focused)
 
-    async def _deliver(self, agent: Agent, text: str) -> None:
-        """Give the words to `agent`: as the answer to its oldest Question, else a message."""
+    def _answers_aloud(self, agent: Agent, focused: str | None) -> bool:
+        """Whether a spoken message to `agent` asks for a spoken answer."""
+        speaking = self.settings.current.speaking
+        return (
+            speaking.enabled
+            and speaking.unfocused_answer_aloud
+            and not self.mute.muted
+            and focused != agent.id
+        )
+
+    async def _deliver(
+        self, agent: Agent, text: str, *, focused: str | None = None
+    ) -> None:
+        """Give the words to `agent`: as the answer to its oldest Question, else a message.
+
+        `focused` is who was in focus when the keys went down: a message to any other
+        agent asks for an answer said aloud.
+        """
         self.router.last = agent.id
         question = next(
             (q for q in self.agents.pending_questions() if q.agent_id == agent.id), None
@@ -555,7 +588,12 @@ class Daemon:
         if question:
             await self.answer_question(question, text)
         else:
-            await self.post(agent.id, "message", text)
+            await self.post(
+                agent.id,
+                "message",
+                text,
+                reply_aloud=self._answers_aloud(agent, focused),
+            )
         self.engine.display.notice(f"→ {agent.name}")
 
     async def answer_question(self, question: Question, text: str) -> None:
@@ -656,6 +694,8 @@ class Daemon:
         kind: MessageKind,
         text: str,
         question_id: str | None = None,
+        *,
+        reply_aloud: bool = False,
     ) -> InboxMessage:
         """Put a message in an agent's Inbox and push it if its harness takes pushes.
 
@@ -665,7 +705,9 @@ class Daemon:
         """
         agent = self.agent_for(agent_id)
         now = self.engine.clock.now()
-        message = self.agents.add_message(agent_id, kind, text, question_id, now)
+        message = self.agents.add_message(
+            agent_id, kind, text, question_id, now, reply_aloud=reply_aloud
+        )
         adapter = self.adapter_for(agent)
         if adapter and not adapter.wait_only:
             try:
