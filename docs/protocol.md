@@ -36,10 +36,14 @@ Daemon, mic, mute and pending Questions. Schema: [`schemas/status.json`](../sche
   "mic": "idle",
   "muted": false,
   "pending_questions": 0,
+  "questions": [],
   "settings_error": null,
   "settings_warnings": []
 }
 ```
+
+`questions` lists each pending Question: `{id, agent_id, agent, text, time,
+expires_at}`, oldest first (`expires_at` is null without a timeout).
 
 `settings_error` is set when the settings file is invalid (the last good settings keep
 running); `settings_warnings` lists keys this Daemon does not know.
@@ -80,6 +84,98 @@ dotted (`speaking.voice`). Schemas: [`config_list.json`](../schemas/config_list.
 
 `vox config edit` opens the file in `$VISUAL`/`$EDITOR`; the Daemon picks up the edit.
 
+## Agents and the Inbox
+
+Agent access is off until the person allows it once, with
+`vox config set daemon.agents_allowed true`; until then every agent call fails
+`agents_not_allowed`. An agent reads only the messages addressed to it.
+
+- `vox agent register [--session S] [--harness H] [--folder F] [--tty T]` /
+  `vox_register {session, harness, folder, tty, env, pid}` →
+  `{agent_id, name, resumed, delivery}`. The same `harness` + `session` gets the same
+  agent ID and Inbox back (`resumed: true`). The Daemon names agents after the folder
+  (`vox`, then `vox 2`); a closed session keeps its name. `delivery` is how the
+  harness's adapter reaches the session (`wakes_idle`, `mid_turn`, `wait_only`), or
+  null when no adapter serves it. `vox agent register` sends its own process ID as
+  `pid`; the Daemon keeps that process's parents so the generic terminal fallback can
+  tell which app the agent runs under. Schemas: [`register.json`](../schemas/register.json),
+  [`register_args.json`](../schemas/register_args.json).
+- `vox agent unregister AGENT` / `vox_unregister {agent}` → `{agent_id}`: the session
+  closed; its messages wait for it to resume.
+- `vox agent rename NAME --agent AGENT` / `vox_rename {agent, name}` →
+  `{agent_id, name}`: call this agent `NAME` (an agent runs it when the person says
+  "call yourself docs"). A name another agent has gets a number (`docs 2`); the reply
+  holds the name set. Schemas: [`rename.json`](../schemas/rename.json),
+  [`rename_args.json`](../schemas/rename_args.json).
+- `vox inbox --agent AGENT [--wait] [--timeout S] [--all]` /
+  `vox_inbox {agent, wait, timeout, all}` → `{messages: [{id, kind, question_id, text,
+  time}]}`. `kind` is `answer`, `message` or `expired`. Reading marks messages
+  delivered; `--all` re-reads delivered ones. `--wait` holds the call until a message
+  arrives or `--timeout` seconds pass (default `[inbox] waiting_call_seconds`, 55),
+  then returns `[]`; call again. `$VOX_AGENT` stands in for `--agent`.
+  Schemas: [`inbox.json`](../schemas/inbox.json), [`inbox_args.json`](../schemas/inbox_args.json).
+
+Messages and agents survive a Daemon restart and are deleted after
+`[inbox] message_lifetime_days` (7); a session closed that long is forgotten, and its
+ID then fails `unknown_agent`. Each operation's arguments have a JSON Schema,
+`<op>_args.json`, which is also the MCP tool's input schema.
+
+## Questions
+
+- `vox ask TEXT --agent AGENT [--timeout S] [--open-mic]` / `vox_ask {agent, text, timeout, open_mic}` →
+  `{question_id}` at once. The agent keeps working; the person answers with both agent
+  keys (a notification says so) and the answer arrives in the agent's Inbox as an
+  `answer` message carrying `question_id`. With `--timeout` (default `[questions]
+  timeout_seconds`, 0 = off) an unanswered Question becomes an `expired` message.
+  vox speaks it at once, name first ("Travel asks: ..."), unless speech is muted or
+  off; the notification is shown either way. With `--open-mic` (and `[questions]
+  open_mic` on, the default) the mic opens when the speaking ends and the answer, said
+  aloud, ends after `[questions] answer_silence_seconds` (1.5) of quiet and goes to
+  the agent that asked. If nobody speaks for `[questions] open_mic_silence_seconds`
+  (10, 0 = never) the mic closes and the Question stays pending. A dictation key
+  pressed while a reply or Question plays cuts it off at once (Barge-in; it is not
+  replayed) and starts listening; pressed while the mic listens for an answer it takes
+  the mic. Either way the Question stays pending.
+  Schemas: [`ask.json`](../schemas/ask.json), [`ask_args.json`](../schemas/ask_args.json).
+- `vox cancel QUESTION` / `vox_cancel {question}` → `{question_id}`; `unknown_question`
+  if it is not waiting (answered, expired or withdrawn already).
+  Schemas: [`cancel.json`](../schemas/cancel.json), [`cancel_args.json`](../schemas/cancel_args.json).
+
+Questions queue in the Daemon (oldest answered first), survive a restart and are
+deleted after `[inbox] message_lifetime_days`. Both agent keys send the words where
+"Routing" below says; an agent with a Question waiting gets them as its answer.
+
+## Routing
+
+Both agent keys (`keys.agent`) send a Dictation to one agent. The first rule that
+decides wins, and each is a `[routing]` setting:
+
+1. a number key pressed while the keys are held (`keys.number_keys`) picks the agent
+   with that number, 1 to 9 in the order agents registered;
+2. a name said first ("Travel, ...", "hey travel ...", "tell travel to ...",
+   `routing.spoken_names`), matched by sound but strictly (`routing.name_matching`):
+   "Puka" reaches `pooka`, "Vox, stop" reaches `vox` and not `vox 2`. The name is cut
+   from the words. `routing.spoken_name_beats_focus` false puts the focus first;
+3. the agent in focus (`routing.use_focus`), read once when the keys go down, asked of
+   each switched-on Terminal adapter in order; the first that knows decides;
+4. with none in focus: the agent that just spoke, within
+   `routing.question_target_seconds` (30) of a Question or `routing.update_target_seconds`
+   (8) of an update (`use_just_spoke`), else the only agent with a Question waiting
+   (`use_only_asking`), else the only agent running (`use_only_running`);
+5. else vox keeps the words for `routing.unsent_seconds` (10) and shows the numbered
+   list. Hold the agent keys and press a number, or say a name alone, to send them.
+   `routing.unsure = last` sends them to the agent talked to last instead.
+
+Whoever is chosen, its oldest waiting Question takes the words as its answer; with
+none they arrive as a `message`. While the keys are held an on-screen label shows the
+target, the Question it answers and every agent's number and name.
+
+A Terminal adapter's `focused()` returns `{kind, pane_id, tty, pid}` or null. The Daemon
+matches `tty` against the agent's registered tty, `pane_id` against the values of the
+terminal environment variables it registered, and (when the terminal gives neither, as
+the generic fallback does with only the front app's `pid`) `pid` against the agent's
+process parents. A match of several agents, or none, is no agent in focus.
+
 ## Errors
 
 Schema: [`schemas/error.json`](../schemas/error.json). Each `message` says how to fix
@@ -88,10 +184,10 @@ the problem; match on `kind`, not on the message.
 | `kind` | Meaning |
 |---|---|
 | `daemon_not_running` | No Daemon answers. Start it with `vox daemon`. Every command fails this way when no Daemon runs. |
-| `agents_not_allowed` | Agents may not do this. |
+| `agents_not_allowed` | The person has not allowed agents (`daemon.agents_allowed`). |
 | `mic_permission_needed` | vox has no microphone permission. |
 | `mic_busy` | The mic is in use (hand dictation only). |
-| `unknown_agent` | No agent has that name. |
+| `unknown_agent` | No agent has that ID (never registered, or forgotten). |
 | `unknown_question` | No pending Question has that ID. |
 | `invalid_request` | The request is malformed or names no such operation. |
 | `unknown_setting` | No setting has that key. |
@@ -139,3 +235,23 @@ operation answers `internal_error`; the crash report is written to the Daemon's 
 folder (type and frames, no message). `vox report [--output FILE]` is local only, with
 no protocol operation: it zips the version, OS, settings, logs without `debug` lines
 and crash reports.
+
+## Speaking: `say`, `mute`, `unmute`
+
+`vox say --agent <id> "<text>"` (MCP `vox_say`) returns an `id` at once and queues the
+update to be spoken, the agent's name first. Replies play one at a time, wait while
+the person is dictating, and the mic is closed while vox speaks. `text` is at most 500
+characters. `dropped` is true when the update will never be heard: the person has muted
+speech, or `speaking.enabled` is off. Needs agents allowed, like every agent call.
+
+`vox mute` (MCP `vox_mute`) silences every agent: what plays stops and what waits is
+dropped; updates sent while muted are dropped, not played later. `vox unmute` is the
+person's command only: there is **no** `vox_unmute` MCP tool. Mute is state kept across
+restarts, not a setting, so `config set` cannot reach it. `vox status` shows it as
+`muted`. Schemas: [`say.json`](../schemas/say.json), [`say_args.json`](../schemas/say_args.json),
+[`mute.json`](../schemas/mute.json), [`unmute.json`](../schemas/unmute.json).
+
+```json
+{"protocol": 1, "ok": true, "id": "9c1d0e2a", "dropped": false}
+{"protocol": 1, "ok": true, "muted": true}
+```

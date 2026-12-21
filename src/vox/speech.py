@@ -4,20 +4,17 @@ The models load in `prepare`, once at Daemon start, so a Dictation touches no ne
 Settings (threads, thresholds) are constructor parameters.
 """
 
-from array import array
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from vox.engine import SAMPLE_RATE
 from vox.models import ensure_speech_model, ensure_voice_model
+from vox.pcm import from_floats, to_floats
 
 VAD_WINDOW = 512
-
-
-def _floats(audio: bytes) -> list[float]:
-    samples = array("h")
-    samples.frombytes(audio[: len(audio) // 2 * 2])
-    return [s / 32768 for s in samples]
+MIN_SPEECH_SECONDS = 0.25
 
 
 class SherpaVoiceDetector:
@@ -39,30 +36,40 @@ class SherpaVoiceDetector:
         """Find (or download) the Silero model."""
         self._model = ensure_voice_model(self._models)
 
-    def speech_only(self, audio: bytes) -> bytes:
-        """`audio` with the silence cut out; empty if nobody spoke."""
+    def _detector(self, seconds: float, min_speech_seconds: float) -> Any:  # noqa: ANN401 - sherpa's object
         import sherpa_onnx  # noqa: PLC0415 - loaded only with the real Engine
 
         config: Any = sherpa_onnx.VadModelConfig()
         config.silero_vad.model = str(self._model)
         config.silero_vad.threshold = self._threshold
         config.silero_vad.min_silence_duration = self._min_silence
+        config.silero_vad.min_speech_duration = min_speech_seconds
         config.silero_vad.window_size = VAD_WINDOW
         config.sample_rate = SAMPLE_RATE
-        samples = _floats(audio)
-        detector = sherpa_onnx.VoiceActivityDetector(
-            config, buffer_size_in_seconds=len(samples) / SAMPLE_RATE + 1
+        return sherpa_onnx.VoiceActivityDetector(
+            config, buffer_size_in_seconds=seconds + 1
         )
+
+    def has_speech(self, audio: bytes) -> bool:
+        """Whether someone speaks in `audio` (give it about half a second or more)."""
+        samples = to_floats(audio)
+        detector = self._detector(len(samples) / SAMPLE_RATE, 0.05)
+        for start in range(0, len(samples) - VAD_WINDOW + 1, VAD_WINDOW):
+            detector.accept_waveform(samples[start : start + VAD_WINDOW])
+        return bool(detector.is_speech_detected())
+
+    def speech_only(self, audio: bytes) -> bytes:
+        """`audio` with the silence cut out; empty if nobody spoke."""
+        samples = to_floats(audio)
+        detector = self._detector(len(samples) / SAMPLE_RATE, MIN_SPEECH_SECONDS)
         for start in range(0, len(samples), VAD_WINDOW):
             detector.accept_waveform(samples[start : start + VAD_WINDOW])
         detector.flush()
-        kept = array("h")
+        kept: list[Any] = []
         while not detector.empty():
-            kept.extend(
-                int(max(-1.0, min(1.0, s)) * 32767) for s in detector.front.samples
-            )
+            kept.append(np.asarray(detector.front.samples, dtype=np.float32))
             detector.pop()
-        return kept.tobytes()
+        return from_floats(np.concatenate(kept)) if kept else b""
 
 
 class SherpaSpeechToText:
@@ -92,7 +99,7 @@ class SherpaSpeechToText:
     def transcribe(self, audio: bytes) -> str:
         """The text spoken in `audio`."""
         stream = self._recognizer.create_stream()
-        stream.accept_waveform(SAMPLE_RATE, _floats(audio))
+        stream.accept_waveform(SAMPLE_RATE, to_floats(audio))
         self._recognizer.decode_stream(stream)
         text: str = stream.result.text
         return text.strip()

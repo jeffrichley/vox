@@ -6,6 +6,8 @@ from typing import Any
 from vox.connection import Endpoint, vox_home
 from vox.protocol import ErrorKind, ProtocolError, Request
 
+REPLY_TIMEOUT = 5.0
+
 
 def call(op: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
     """Send one request and return the reply; raises ProtocolError on an error reply."""
@@ -15,6 +17,8 @@ def call(op: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
     except (OSError, ValueError) as error:
         raise ProtocolError(ErrorKind.DAEMON_NOT_RUNNING) from error
     with sock:
+        # An operation asked to `wait` is answered when something happens, not at once.
+        sock.settimeout(None if (args or {}).get("wait") else REPLY_TIMEOUT)
         sock.sendall(request.model_dump_json().encode() + b"\n")
         data = sock.makefile("rb").readline()
     reply: dict[str, Any] = json.loads(data)

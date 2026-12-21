@@ -74,11 +74,18 @@ class Keys(_Section):
 class Routing(_Section):
     """Which agent hears what."""
 
+    spoken_names: bool = setting(True)  # a name said first picks the agent
     spoken_name_beats_focus: bool = setting(True)
-    question_target_seconds: int = setting(30)
-    update_target_seconds: int = setting(8)
-    answer_goes_to_asker: bool = setting(True)
     name_matching: Literal["strict", "loose"] = setting("strict")
+    use_focus: bool = setting(True)  # the agent in focus gets the words
+    use_just_spoke: bool = setting(True)  # else the agent that just spoke
+    question_target_seconds: int = setting(30)  # how long after a Question
+    update_target_seconds: int = setting(8)  # how long after an update
+    use_only_asking: bool = setting(True)  # else the only agent with a Question
+    use_only_running: bool = setting(True)  # else the only agent running
+    unsure: Literal["ask", "last"] = setting("ask")  # else ask for a number, or last
+    unsent_seconds: int = setting(10)  # how long vox keeps words while it asks
+    answer_goes_to_asker: bool = setting(True)
 
 
 class Speaking(_Section):
@@ -97,7 +104,9 @@ class Speaking(_Section):
 class Questions(_Section):
     """Questions agents ask."""
 
-    open_mic_silence_seconds: float = setting(10.0)  # 0: off
+    open_mic: bool = setting(True)
+    open_mic_silence_seconds: float = setting(10.0)  # nobody speaks: close; 0: off
+    answer_silence_seconds: float = setting(1.5)  # silence that ends an answer
     timeout_seconds: float = setting(0.0)  # 0: off
 
 
@@ -138,6 +147,7 @@ class DaemonSettings(_Section):
     """The Daemon itself."""
 
     socket: str = setting("", restart_only=True)  # empty: in the vox home
+    agents_allowed: bool = setting(False)  # agent access is off until allowed once
     check_for_updates: bool = setting(True)  # daily, sends only version and OS
     log_level: Literal["info", "debug"] = setting("info")  # debug may log text
 

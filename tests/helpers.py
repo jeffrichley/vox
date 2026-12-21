@@ -1,13 +1,16 @@
 """Test doubles and builders shared across test files."""
 
 import asyncio
+import json
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from vox.agents import Agent
 from vox.connection import Endpoint
 from vox.daemon import Daemon
 from vox.engine import (
@@ -15,10 +18,13 @@ from vox.engine import (
     AccessibilityPermissionError,
     Cue,
     Engine,
+    Focus,
     KeyEvent,
     MicLostError,
     MicPermissionError,
+    SpeechError,
 )
+from vox.protocol import InboxMessage
 
 
 @dataclass
@@ -53,14 +59,17 @@ class FakeAudioIn:
     started_at: float = 0.0
     kept_for: float = 0.0
     """How long `start` to `stop` lasted, in seconds."""
+    is_open: bool = False
 
     def open(self) -> None:
         if self.deny:
             raise MicPermissionError("denied")
         self.opened += 1
+        self.is_open = True
 
     def close(self) -> None:
         self.closed += 1
+        self.is_open = False
 
     def start(self) -> None:
         if self.lost:
@@ -102,6 +111,10 @@ class FakeVoiceDetector:
     def speech_only(self, audio: bytes) -> bytes:
         return b"" if self.silent else audio
 
+    def has_speech(self, audio: bytes) -> bool:
+        """Speech is any non-zero byte, so a test sends SPEECH or QUIET chunks."""
+        return not self.silent and any(audio)
+
 
 @dataclass
 class FakeSpeechToText:
@@ -121,15 +134,47 @@ class FakeSpeechToText:
 
 @dataclass
 class FakeSpeechOut:
-    """Speech output stand-in: records what was spoken."""
+    """Speech output stand-in: records what was spoken and in which voice.
 
-    spoken: list[str] = field(default_factory=list)
+    `hold` makes `speak` wait until `release()` or `stop()`, so a test can act while
+    a reply "plays"; `fail` makes it raise like a program that could not speak.
+    """
 
-    def speak(self, text: str) -> None:
-        self.spoken.append(text)
+    spoken: list[tuple[str, str]] = field(default_factory=list)
+    prepared: list[str] = field(default_factory=list)
+    stops: int = 0
+    closed: bool = False
+    fail: str | None = None
+    hold: bool = False
+    mic_closed_while_speaking: list[bool] = field(default_factory=list)
+    _release: threading.Event = field(default_factory=threading.Event)
+    _mic: "FakeAudioIn | None" = None
+
+    @property
+    def texts(self) -> list[str]:
+        return [text for text, _ in self.spoken]
+
+    def prepare(self, voice: str) -> None:
+        self.prepared.append(voice)
+
+    def speak(self, text: str, voice: str) -> None:
+        if self.fail:
+            raise SpeechError(self.fail)
+        self.spoken.append((text, voice))
+        if self._mic is not None:
+            self.mic_closed_while_speaking.append(not self._mic.is_open)
+        if self.hold:
+            self._release.wait(timeout=10)
+
+    def release(self) -> None:
+        self._release.set()
 
     def stop(self) -> None:
-        pass
+        self.stops += 1
+        self._release.set()
+
+    def close(self) -> None:
+        self.closed = True
 
 
 @dataclass
@@ -202,24 +247,59 @@ class FakeDisplay:
 
 @dataclass
 class FakeHarnessAdapter:
-    """Harness adapter stand-in: records what it was asked to deliver."""
+    """Harness adapter stand-in: records what it was asked to do.
 
-    name: str = "fake-harness"
-    delivered: list[tuple[str, str]] = field(default_factory=list)
+    Set `wait_only` for a pull-style harness (the core never calls `deliver`),
+    `accept` False for a push the harness refuses, `crash` for one that raises.
+    """
 
-    def deliver(self, agent_id: str, text: str) -> None:
-        self.delivered.append((agent_id, text))
+    name: str = "fake_harness"
+    wakes_idle: bool = True
+    mid_turn: bool = False
+    wait_only: bool = False
+    accept: bool = True
+    crash: bool = False
+    registered: list[Agent] = field(default_factory=list)
+    unregistered: list[Agent] = field(default_factory=list)
+    delivered: list[tuple[Agent, InboxMessage]] = field(default_factory=list)
+
+    def register(self, agent: Agent) -> None:
+        self.registered.append(agent)
+
+    def unregister(self, agent: Agent) -> None:
+        self.unregistered.append(agent)
+
+    def deliver(self, agent: Agent, message: InboxMessage) -> bool:
+        self.delivered.append((agent, message))
+        if self.crash:
+            raise RuntimeError("harness is down")
+        return self.accept
 
 
 @dataclass
 class FakeTerminalAdapter:
-    """Terminal adapter stand-in: reports the focused agent a test set."""
+    """Terminal adapter stand-in: reports the focus a test set (None: not the front one)."""
 
     name: str = "fake-terminal"
-    focused: str | None = None
+    focus: Focus | None = None
+    crash: bool = False
+    asked: int = 0
 
-    def focused_agent(self) -> str | None:
-        return self.focused
+    def focused(self) -> Focus | None:
+        self.asked += 1
+        if self.crash:
+            raise RuntimeError("terminal is down")
+        return self.focus
+
+
+@dataclass
+class FakeProcesses:
+    """Process tree stand-in: a test says each process's parents."""
+
+    parents: dict[int, list[int]] = field(default_factory=dict)
+
+    def lineage(self, pid: int) -> list[int]:
+        return [pid, *self.parents.get(pid, [])]
 
 
 @dataclass
@@ -236,8 +316,10 @@ class FakeEngine:
     display: FakeDisplay = field(default_factory=FakeDisplay)
     harness: FakeHarnessAdapter = field(default_factory=FakeHarnessAdapter)
     terminal: FakeTerminalAdapter = field(default_factory=FakeTerminalAdapter)
+    processes: FakeProcesses = field(default_factory=FakeProcesses)
 
     def engine(self) -> Engine:
+        self.speech_out._mic = self.audio_in  # noqa: SLF001 - the fakes watch each other
         return Engine(
             clock=self.clock,
             audio_in=self.audio_in,
@@ -249,6 +331,7 @@ class FakeEngine:
             display=self.display,
             harnesses=[self.harness],
             terminals=[self.terminal],
+            processes=self.processes,
         )
 
 
@@ -275,6 +358,18 @@ class DaemonThread:
         self.daemon.stop()
         self._thread.join(timeout=10)
 
+    def post(
+        self,
+        agent_id: str,
+        text: str,
+        kind: str = "message",
+        question_id: str | None = None,
+    ) -> None:
+        """Put a message in an agent's Inbox, as the routing code will."""
+        self.daemon.submit(
+            self.daemon.post(agent_id, kind, text, question_id=question_id)  # type: ignore[arg-type]  # tests pass a plain str kind
+        ).result(timeout=10)
+
 
 def wait_for(condition: Callable[[], object]) -> None:
     """Wait up to 5 s for `condition`, failing the test if it never holds."""
@@ -289,3 +384,51 @@ def run_in_thread(fn: Callable[[], None]) -> threading.Thread:
     thread = threading.Thread(target=fn, daemon=True)
     thread.start()
     return thread
+
+
+@dataclass
+class OpenCodeRequest:
+    """One request the fake OpenCode server received."""
+
+    path: str
+    body: dict[str, object]
+    authorization: str | None
+
+
+class FakeOpenCodeServer:
+    """A local HTTP server speaking OpenCode v2's session route, recording what arrives.
+
+    `status` is what it answers; use it as a context manager and read `.url`.
+    """
+
+    def __init__(self, status: int = 200) -> None:
+        self.status = status
+        self.requests: list[OpenCodeRequest] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                size = int(self.headers.get("Content-Length", 0))
+                outer.requests.append(
+                    OpenCodeRequest(
+                        self.path,
+                        json.loads(self.rfile.read(size)),
+                        self.headers.get("Authorization"),
+                    )
+                )
+                self.send_response(outer.status)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                """Keep the test output quiet."""
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+
+    def __enter__(self) -> "FakeOpenCodeServer":
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()

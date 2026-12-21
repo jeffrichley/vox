@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "description": "The session that closed.",
+  "properties": {
+    "agent": {
+      "description": "The agent ID.",
+      "title": "Agent",
+      "type": "string"
+    }
+  },
+  "required": [
+    "agent"
+  ],
+  "title": "UnregisterArgs",
+  "type": "object"
+}

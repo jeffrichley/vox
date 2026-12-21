@@ -1,0 +1,26 @@
+{
+  "description": "The Question was withdrawn.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "question_id": {
+      "title": "Question Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "question_id"
+  ],
+  "title": "CancelReply",
+  "type": "object"
+}

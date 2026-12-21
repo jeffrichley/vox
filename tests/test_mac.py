@@ -3,7 +3,7 @@ import sys
 import pytest
 
 from vox.engine import AccessibilityPermissionError
-from vox.hotkeys import KNOWN_KEYS
+from vox.hotkeys import KNOWN_KEYS, NUMBER_KEYS
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "darwin",
@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(
 def test_every_key_a_chord_can_name_has_a_mac_key_code() -> None:
     from vox.mac import KEY_CODES
 
-    assert set(KEY_CODES) == KNOWN_KEYS
+    assert set(KEY_CODES) == KNOWN_KEYS | NUMBER_KEYS
 
 
 def test_the_mac_clipboard_gives_back_what_it_borrowed() -> None:
@@ -37,3 +37,10 @@ def test_the_mac_keyboard_listens_or_refuses_with_a_permission_error() -> None:
     except AccessibilityPermissionError:
         return  # a runner without Accessibility refuses, as the Daemon expects
     hotkeys.stop()
+
+
+def test_the_mac_names_the_front_app_by_process_id() -> None:
+    from vox.mac import mac_front_pid
+
+    pid = mac_front_pid()
+    assert pid is None or pid > 0

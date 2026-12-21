@@ -13,6 +13,9 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol
 
+from vox.agents import Agent
+from vox.protocol import InboxMessage
+
 logger = logging.getLogger("vox.engine")
 
 
@@ -96,6 +99,10 @@ class VoiceDetector(Protocol):
         """`audio` with the silence cut out; empty if nobody spoke."""
         ...
 
+    def has_speech(self, audio: bytes) -> bool:
+        """Whether someone speaks in `audio`, a window of about half a second or more."""
+        ...
+
 
 class SpeechToText(Protocol):
     """Turns captured audio into text."""
@@ -109,15 +116,35 @@ class SpeechToText(Protocol):
         ...
 
 
-class SpeechOut(Protocol):
-    """Speaks a Voice reply."""
+class SpeechError(Exception):
+    """A reply could not be spoken: no speech program, no voice, or it failed."""
 
-    def speak(self, text: str) -> None:
-        """Speak `text`."""
+
+class SpeechOut(Protocol):
+    """Speaks a Voice reply. Swappable: the real one runs Pocket TTS's Rust program."""
+
+    def prepare(self, voice: str) -> None:
+        """Get the speech program and `voice` ready, downloading what is missing.
+
+        `voice` is a stock name or the path of a saved voice file. Called at Daemon
+        start and when the voice changes, so the first play is not slow. Raises
+        SpeechError if the program cannot run here.
+        """
+        ...
+
+    def speak(self, text: str, voice: str) -> None:
+        """Speak `text` in `voice`, returning when it ends or `stop` cuts it off.
+
+        Called on a worker thread. Raises SpeechError if it could not speak.
+        """
         ...
 
     def stop(self) -> None:
-        """Cut speech off."""
+        """Cut speech off at once; safe from any thread, and with nothing playing."""
+        ...
+
+    def close(self) -> None:
+        """Shut the speech program down."""
         ...
 
 
@@ -198,22 +225,76 @@ class Display(Protocol):
 
 
 class HarnessAdapter(Protocol):
-    """One agent harness: delivers Inbox messages to its sessions."""
+    """One agent harness: registers its sessions and delivers Inbox messages to them.
+
+    The core reads the flags and never branches on `name`, which only matches an
+    agent's `harness` to its adapter. A pull-style harness (Claude Code's hook runs
+    the waiting call `vox inbox --wait`) sets `wait_only`: the core never calls
+    `deliver`, the message waits in the Inbox for the pull.
+    """
 
     name: str
+    wakes_idle: bool
+    """A pushed message wakes a session that is idle."""
+    mid_turn: bool
+    """A pushed message reaches a session that is working, without stopping it."""
+    wait_only: bool
+    """The harness only pulls: the session reads its Inbox with the waiting call."""
 
-    def deliver(self, agent_id: str, text: str) -> None:
-        """Deliver `text` to the agent's session."""
+    def register(self, agent: Agent) -> None:
+        """A session of this harness registered (or resumed)."""
+        ...
+
+    def unregister(self, agent: Agent) -> None:
+        """A session of this harness closed."""
+        ...
+
+    def deliver(self, agent: Agent, message: InboxMessage) -> bool:
+        """Push `message` to the session; True if the harness took it.
+
+        On False the message stays in the Inbox for the session to pull.
+        """
         ...
 
 
+@dataclass(frozen=True)
+class Focus:
+    """What a terminal says is in focus; the Daemon joins it to an agent.
+
+    Each field is what that terminal can tell, `None` for what it cannot.
+    """
+
+    kind: str
+    """The terminal's name, or `app` when only the front app is known."""
+    pane_id: str | None = None
+    """The focused pane's ID, as the terminal names it (also in the agent's env)."""
+    tty: str | None = None
+    """The tty of the focused pane."""
+    pid: int | None = None
+    """A process the focus belongs to: the pane's, or the front app's."""
+    folder: str | None = None
+    """The focused pane's working folder, for a terminal that tells no tty."""
+
+
 class TerminalAdapter(Protocol):
-    """One terminal: tells the Daemon which agent is in focus."""
+    """One terminal: tells the Daemon what is in focus, so it can find the agent."""
 
     name: str
 
-    def focused_agent(self) -> str | None:
-        """The agent ID in focus, if any."""
+    def focused(self) -> Focus | None:
+        """What is in focus now, or None if this terminal is not the front one.
+
+        Asked only when the agent keys go down; may block briefly. The first
+        adapter to answer decides: later ones are not asked.
+        """
+        ...
+
+
+class Processes(Protocol):
+    """The machine's processes, to tell which app an agent runs under."""
+
+    def lineage(self, pid: int) -> list[int]:
+        """`pid` then its parent, its parent's parent and so on up."""
         ...
 
 
@@ -223,6 +304,14 @@ class SystemClock:
     def now(self) -> datetime:
         """The current UTC time."""
         return datetime.now(UTC)  # noqa: TID251 - this is the injected clock itself
+
+
+class NoProcesses:
+    """Processes on an OS vox cannot walk: every process stands alone."""
+
+    def lineage(self, pid: int) -> list[int]:
+        """Just `pid`."""
+        return [pid]
 
 
 class NoHotkeys:
@@ -280,33 +369,49 @@ class Engine:
     display: Display
     harnesses: list[HarnessAdapter] = field(default_factory=list)
     terminals: list[TerminalAdapter] = field(default_factory=list)
+    """In asking order: specific terminals first, the generic fallback last."""
+    processes: Processes = field(default_factory=NoProcesses)
 
     @classmethod
     def default(cls) -> "Engine":
-        """The real Engine: clock, mic, voice detection and speech-to-text; rest unbuilt."""
+        """The real Engine: clock, mic, voice detection, speech-to-text and speech output."""
         # Imported here so the real parts' libraries load only when the Engine is built.
+        from vox.adapters import harness_adapters  # noqa: PLC0415
         from vox.audio import SoundDeviceAudioIn  # noqa: PLC0415
         from vox.connection import vox_home  # noqa: PLC0415
+        from vox.pocket import PocketSpeechOut  # noqa: PLC0415
+        from vox.processes import PsProcesses  # noqa: PLC0415
         from vox.speech import SherpaSpeechToText, SherpaVoiceDetector  # noqa: PLC0415
+        from vox.terminals import terminal_adapters  # noqa: PLC0415
 
         unbuilt = _Unbuilt()
         models = vox_home() / "models"
         hotkeys: Hotkeys = NoHotkeys()
         display: Display = NoDisplay()
         paste: Paste = unbuilt  # type: ignore[assignment]  # nothing to paste with off the Mac
+        front_pid: Callable[[], int | None] = lambda: None  # noqa: E731 - no front app known off the Mac
         if sys.platform == "darwin":
-            from vox.mac import MacClipboard, MacDisplay, MacHotkeys, MacKeystrokes  # noqa: PLC0415
+            from vox.mac import (  # noqa: PLC0415
+                MacClipboard,
+                MacDisplay,
+                MacHotkeys,
+                MacKeystrokes,
+                mac_front_pid,
+            )
             from vox.paste import ClipboardPaste  # noqa: PLC0415
 
-            hotkeys, display = MacHotkeys(), MacDisplay()
+            hotkeys, display, front_pid = MacHotkeys(), MacDisplay(), mac_front_pid
             paste = ClipboardPaste(MacClipboard(), MacKeystrokes())
         return cls(
             clock=SystemClock(),
             audio_in=SoundDeviceAudioIn(),
             voice_detector=SherpaVoiceDetector(models),
             speech_to_text=SherpaSpeechToText(models),
-            speech_out=unbuilt,  # type: ignore[arg-type]  # placeholder until built
+            speech_out=PocketSpeechOut(vox_home() / "speech"),
             paste=paste,
             hotkeys=hotkeys,
             display=display,
+            harnesses=harness_adapters(),
+            terminals=terminal_adapters(front_pid),
+            processes=PsProcesses(),
         )

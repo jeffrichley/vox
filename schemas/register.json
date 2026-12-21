@@ -1,0 +1,73 @@
+{
+  "$defs": {
+    "Delivery": {
+      "description": "How a Harness adapter reaches its sessions (its capability flags).",
+      "properties": {
+        "wakes_idle": {
+          "title": "Wakes Idle",
+          "type": "boolean"
+        },
+        "mid_turn": {
+          "title": "Mid Turn",
+          "type": "boolean"
+        },
+        "wait_only": {
+          "title": "Wait Only",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "wakes_idle",
+        "mid_turn",
+        "wait_only"
+      ],
+      "title": "Delivery",
+      "type": "object"
+    }
+  },
+  "description": "The agent's ID and name; `delivery` is null when no adapter serves it.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "agent_id": {
+      "title": "Agent Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "resumed": {
+      "title": "Resumed",
+      "type": "boolean"
+    },
+    "delivery": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Delivery"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "agent_id",
+    "name",
+    "resumed"
+  ],
+  "title": "RegisterReply",
+  "type": "object"
+}

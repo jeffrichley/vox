@@ -14,7 +14,7 @@ from typing import Any
 
 from vox.engine import NOTICE_SECONDS, AccessibilityPermissionError, Cue, KeyEvent
 
-# macOS virtual key codes, by the names chords use (`vox.hotkeys.KNOWN_KEYS`).
+# macOS virtual key codes, by the names chords use (`vox.hotkeys.KNOWN_KEYS`, and the number keys).
 KEY_CODES: dict[str, int] = {
     "left_command": 55,
     "right_command": 54,
@@ -37,6 +37,15 @@ KEY_CODES: dict[str, int] = {
     "f10": 109,
     "f11": 103,
     "f12": 111,
+    "1": 18,
+    "2": 19,
+    "3": 20,
+    "4": 21,
+    "5": 23,
+    "6": 22,
+    "7": 26,
+    "8": 28,
+    "9": 25,
 }
 # The device-dependent bit in an event's flags that says which side's modifier is down.
 MODIFIER_BITS: dict[int, int] = {
@@ -274,3 +283,11 @@ class MacDisplay:
                 self._panel.stdin.flush()
             except (BrokenPipeError, OSError):
                 self._panel = None  # the next call starts a fresh one
+
+
+def mac_front_pid() -> int | None:
+    """The process ID of the app in front, if the Mac says."""
+    import AppKit  # noqa: PLC0415
+
+    app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    return int(app.processIdentifier()) if app else None

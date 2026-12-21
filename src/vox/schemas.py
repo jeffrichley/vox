@@ -23,6 +23,7 @@ def generate() -> dict[str, str]:
         "request": Request,
         "error": ErrorReply,
         **{name: spec.reply for name, spec in OPERATIONS.items()},
+        **{f"{name}_args": spec.args for name, spec in OPERATIONS.items() if spec.args},
     }
     return {
         f"{name}.json": json.dumps(model.model_json_schema(), indent=2) + "\n"
