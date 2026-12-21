@@ -1,7 +1,7 @@
 # vox protocol (preview)
 
 > **Preview.** This protocol may change until vox 1.0. The public contract is
-> `vox <command> --json` (and MCP, later). The Daemon's own socket is private.
+> `vox <command> --json` and the MCP tools (`vox mcp`). The Daemon's own socket is private.
 
 Every reply carries `"protocol": 1`, separate from the package version: additions keep
 the number, removals or changes bump it. JSON Schemas for every reply are generated
@@ -14,6 +14,14 @@ Success: `{"protocol": 1, "ok": true, ...fields of the operation}`.
 Failure: `{"protocol": 1, "ok": false, "error": {"kind": "<kind>", "message": "<how to fix it>"}}`.
 
 On the CLI, `--json` prints the reply on stdout. A failure also exits non-zero.
+
+## MCP
+
+`vox mcp` runs an MCP server on stdio. Each operation is a tool named `vox_<op>`
+(`vox_status` for `vox status`), generated from the operation registry. A tool returns
+the same JSON as the command's `--json` output. A failure is an MCP tool error whose
+text is the same error JSON the CLI prints. The MCP server only talks to a running
+Daemon; it never starts one.
 
 ## `vox status --json`
 

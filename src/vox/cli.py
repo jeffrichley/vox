@@ -1,6 +1,7 @@
 """The `vox` command line."""
 
 import asyncio
+import contextlib
 import json
 from importlib.metadata import version
 from typing import Annotated, Any
@@ -12,6 +13,7 @@ from vox import client
 from vox.connection import Endpoint, vox_home
 from vox.daemon import Daemon, DaemonAlreadyRunningError
 from vox.engine import Engine
+from vox.mcp_surface import serve_stdio
 from vox.protocol import ProtocolError
 
 app = typer.Typer(help="Local voice dictation.")
@@ -56,6 +58,13 @@ def daemon() -> None:
         raise typer.Exit(code=1) from error
     except KeyboardInterrupt:  # pragma: no cover
         pass
+
+
+@app.command()
+def mcp() -> None:
+    """Run the MCP server on stdin and stdout; it talks to a running Daemon."""
+    with contextlib.suppress(KeyboardInterrupt):  # pragma: no cover
+        asyncio.run(serve_stdio())
 
 
 @app.command()
