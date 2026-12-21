@@ -137,6 +137,7 @@ branch = true
 omit = [
     "src/vox/audio.py",
     "src/vox/speech.py",
+    "src/vox/pocket.py",
     "src/vox/mac.py",
     "src/vox/mac_panel.py",
 ]

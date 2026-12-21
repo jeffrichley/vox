@@ -207,6 +207,9 @@ class ConfigSetReply(Reply):
     message: str | None = None
 
 
+MAX_SAY_CHARACTERS = 500
+
+
 class _Args(BaseModel):
     """What an operation's arguments extend: strict, and no unknown names."""
 
@@ -265,6 +268,30 @@ class RegisterReply(Reply):
     name: str
     resumed: bool
     delivery: Delivery | None = None
+
+
+class SayArgs(_Args):
+    """A short update for the person to hear."""
+
+    agent: str = Field(description="The agent ID from `register`.")
+    text: str = Field(
+        min_length=1,
+        max_length=MAX_SAY_CHARACTERS,
+        description="The update, a sentence or two; vox says the agent's name first.",
+    )
+
+
+class SayReply(Reply):
+    """The update was taken; `dropped` is true if it will not be heard (muted or off)."""
+
+    id: str
+    dropped: bool = False
+
+
+class MuteReply(Reply):
+    """Whether every agent is muted now."""
+
+    muted: bool
 
 
 class UnregisterReply(Reply):

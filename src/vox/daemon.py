@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
-from vox import logs, updates
+from vox import logs, updates, voices
 from vox.agents import Agent, AgentStore, Question
 from vox.cleanup import WORD_LIST_FILE, read_word_list
 from vox.cleanup import clean as clean_text
@@ -34,6 +34,7 @@ from vox.engine import (
     Engine,
     HarnessAdapter,
     MicPermissionError,
+    SpeechError,
 )
 from vox.hotkeys import (
     Action,
@@ -44,6 +45,7 @@ from vox.hotkeys import (
     Mode,
     parse_chord,
 )
+from vox.mute import MuteState
 from vox.protocol import (
     AskArgs,
     AskReply,
@@ -59,12 +61,15 @@ from vox.protocol import (
     InboxMessage,
     InboxReply,
     MessageKind,
+    MuteReply,
     PendingQuestion,
     ProtocolError,
     RegisterArgs,
     RegisterReply,
     Reply,
     Request,
+    SayArgs,
+    SayReply,
     StartReply,
     StatusReply,
     StopReply,
@@ -79,6 +84,7 @@ from vox.settings import (
     SettingsStore,
     default_path,
 )
+from vox.speaker import Speaker, Utterance
 
 logger = logging.getLogger("vox.daemon")
 
@@ -102,22 +108,31 @@ class Operation:
     args: type[BaseModel] | None = None
     """The arguments' model: validated before the handler runs, which then receives
     an instance (not a dict), and offered to MCP clients as the tool's input schema."""
+    mcp: bool = True
+    """Whether agents may call it through MCP; False for what only the person may do."""
 
 
 OPERATIONS: dict[str, Operation] = {}
 
 
 def operation(
-    name: str, reply: type[Reply], args: type[BaseModel] | None = None
+    name: str,
+    reply: type[Reply],
+    args: type[BaseModel] | None = None,
+    *,
+    mcp: bool = True,
 ) -> Callable[[Handler], Handler]:
     """Register `handler` as the operation `name`, replying with `reply`.
 
     With `args`, the request's arguments are validated against that model and the
-    handler gets the instance; without it the handler gets the raw dict.
+    handler gets the instance; without it the handler gets the raw dict. With
+    `mcp=False` the operation is left out of the MCP Surface: only the person may call it.
     """
 
     def register(handler: Handler) -> Handler:
-        OPERATIONS[name] = Operation(name=name, handler=handler, reply=reply, args=args)
+        OPERATIONS[name] = Operation(
+            name=name, handler=handler, reply=reply, args=args, mcp=mcp
+        )
         return handler
 
     return register
@@ -167,9 +182,21 @@ class Daemon:
         self._mic_open = False
         self.agents = AgentStore((home or endpoint.path.parent) / "agents.sqlite3")
         """Registered agents and their Inboxes."""
+        self.mute = MuteState(home or endpoint.path.parent)
+        """Whether every agent is silenced; state kept across restarts, not a setting."""
+        self.speaker = Speaker(
+            engine.speech_out,
+            voice=self._voice,
+            dictating=lambda: self.dictation_id is not None,
+            mic_off=self._close_mic,
+            mic_on=self._reopen_mic,
+            on_error=self._speech_failed,
+        )
+        """Speaks what agents say, one reply at a time."""
         self._waiters: dict[str, set[asyncio.Event]] = {}
         self._closing = False
         self.settings.subscribe(self._announce_agent_change)
+        self.settings.subscribe(self._voice_changed)
         self._keys = self._key_machine()
         self._key_queue: asyncio.Queue[tuple[str, bool]] | None = None
 
@@ -479,6 +506,45 @@ class Daemon:
             name = event.key.partition(".")[2]
             self.engine.display.notice(f"{agent} set {name} → {event.new}")
 
+    def _voice(self) -> str:
+        """The voice the `[speaking]` settings name, as the speech program takes it."""
+        speaking = self.settings.current.speaking
+        try:
+            return voices.choose(speaking.voice, speaking.voice_file).spec
+        except voices.VoiceError as error:
+            raise SpeechError(str(error)) from error
+
+    def _speech_failed(self, why: str) -> None:
+        self.engine.display.notice(f"vox could not speak: {why}")
+
+    def _close_mic(self) -> None:
+        """Close the mic while vox speaks, so there is no echo to cancel."""
+        if self._mic_open:
+            self.engine.audio_in.close()
+            self._mic_open = False
+
+    def _reopen_mic(self) -> None:
+        with contextlib.suppress(ProtocolError):  # a Dictation retries the permission
+            self.open_mic()
+
+    def _prepare_voice(self) -> None:
+        """Get the voice ready in the background; a failure is a notice, not a crash."""
+        try:
+            self.speaker.prepare()
+        except SpeechError as error:
+            logger.warning("speech not ready: %s", error)
+            self._speech_failed(str(error))
+
+    async def _run_speech(self) -> None:
+        """Get the voice ready, then speak what agents send until cancelled."""
+        if self.settings.current.speaking.enabled:
+            await asyncio.to_thread(self._prepare_voice)
+        await self.speaker.run()
+
+    def _voice_changed(self, event: ChangeEvent) -> None:
+        if event.key in ("speaking.voice", "speaking.voice_file") and self._loop:
+            self.submit(asyncio.to_thread(self._prepare_voice))
+
     def open_mic(self) -> None:
         """Open the mic if it is not open; raises ProtocolError without permission."""
         if self._mic_open:
@@ -524,6 +590,7 @@ class Daemon:
         keys_task = asyncio.create_task(self._run_keys(self._key_queue))
         unsubscribe_keys = self.settings.subscribe(self._keys_changed)
         updater = asyncio.create_task(self._watch_updates())
+        speaking = asyncio.create_task(self._run_speech())
         questions_task = asyncio.create_task(self._watch_questions())
         try:
             await asyncio.to_thread(self.engine.voice_detector.prepare)
@@ -537,6 +604,8 @@ class Daemon:
             await self._stop.wait()
         finally:
             unsubscribe_keys()
+            speaking.cancel()
+            await asyncio.to_thread(self.engine.speech_out.close)
             self.engine.hotkeys.stop()
             watcher.cancel()
             keys_task.cancel()
@@ -666,7 +735,7 @@ async def status(daemon: Daemon, args: dict[str, Any]) -> StatusReply:  # noqa: 
         daemon=DaemonInfo(version=version("vox-core"), pid=getpid()),
         uptime_seconds=int(uptime.total_seconds()),
         mic="recording" if daemon.dictation_id else "idle",
-        muted=False,
+        muted=daemon.mute.muted,
         pending_questions=len(questions),
         questions=questions,
         settings_error=daemon.settings.error,
@@ -807,6 +876,35 @@ async def inbox(daemon: Daemon, args: InboxArgs) -> InboxReply:
         args.agent, wait=args.wait, timeout=args.timeout, include_read=args.all
     )
     return InboxReply(messages=messages)
+
+
+@operation("say", reply=SayReply, args=SayArgs)
+async def say(daemon: Daemon, args: SayArgs) -> SayReply:
+    """Say a short update aloud, with your name first. Returns an ID at once; nothing is read back. Dropped while the person has muted speech."""
+    daemon.require_agents_allowed()
+    agent = daemon.agent_for(args.agent)
+    speaking = daemon.settings.current.speaking
+    utterance_id = uuid4().hex[:8]
+    if daemon.mute.muted or not speaking.enabled:
+        return SayReply(id=utterance_id, dropped=True)
+    text = f"{agent.name} here: {args.text}" if speaking.say_name_first else args.text
+    daemon.speaker.enqueue(Utterance(utterance_id, agent.id, text))
+    return SayReply(id=utterance_id)
+
+
+@operation("mute", reply=MuteReply)
+async def mute(daemon: Daemon, args: dict[str, Any]) -> MuteReply:  # noqa: ARG001
+    """Silence every agent: what plays stops, and updates sent while muted are dropped. Only the person can unmute."""
+    daemon.mute.set(muted=True)
+    daemon.speaker.clear()
+    return MuteReply(muted=True)
+
+
+@operation("unmute", reply=MuteReply, mcp=False)
+async def unmute(daemon: Daemon, args: dict[str, Any]) -> MuteReply:  # noqa: ARG001
+    """Let agents speak again; the person's command only, never offered to agents."""
+    daemon.mute.set(muted=False)
+    return MuteReply(muted=False)
 
 
 @operation("ask", reply=AskReply, args=AskArgs)

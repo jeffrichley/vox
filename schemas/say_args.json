@@ -1,0 +1,24 @@
+{
+  "additionalProperties": false,
+  "description": "A short update for the person to hear.",
+  "properties": {
+    "agent": {
+      "description": "The agent ID from `register`.",
+      "title": "Agent",
+      "type": "string"
+    },
+    "text": {
+      "description": "The update, a sentence or two; vox says the agent's name first.",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "agent",
+    "text"
+  ],
+  "title": "SayArgs",
+  "type": "object"
+}

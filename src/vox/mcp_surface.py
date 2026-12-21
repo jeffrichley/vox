@@ -43,7 +43,9 @@ async def _list_tools(
     ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
 ) -> types.ListToolsResult:
     del ctx, params
-    return types.ListToolsResult(tools=[_tool(spec) for spec in OPERATIONS.values()])
+    return types.ListToolsResult(
+        tools=[_tool(spec) for spec in OPERATIONS.values() if spec.mcp]
+    )
 
 
 def _with_who(
@@ -64,7 +66,11 @@ async def _call_tool(
 ) -> types.CallToolResult:
     op = params.name.removeprefix(TOOL_PREFIX)
     try:
-        if not params.name.startswith(TOOL_PREFIX) or op not in OPERATIONS:
+        if (
+            not params.name.startswith(TOOL_PREFIX)
+            or op not in OPERATIONS
+            or not OPERATIONS[op].mcp
+        ):
             raise ProtocolError(
                 ErrorKind.INVALID_REQUEST, f"No tool named `{params.name}`."
             )

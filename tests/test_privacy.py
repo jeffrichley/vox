@@ -19,6 +19,9 @@ STATEMENT = (
 # The modules that reach the network: the model download and the update check. The
 # connection and client modules talk to the local Daemon only.
 ONLINE = {"models.py", "updates.py"}
+# pocket.py speaks to the speech program over 127.0.0.1 only; the program's own model
+# download is the one this statement already names.
+LOCAL_ONLY = {"pocket.py"}
 NETWORK_IMPORT = re.compile(
     r"^\s*(?:import|from)\s+(?:urllib\.request|http\.client|requests|httpx|aiohttp|ftplib|smtplib|websockets?)\b",
     re.MULTILINE,
@@ -36,7 +39,7 @@ def test_only_the_model_download_and_update_check_reach_the_network() -> None:
         for p in (ROOT / "src" / "vox").glob("*.py")
         if NETWORK_IMPORT.search(p.read_text())
     }
-    assert online == ONLINE
+    assert online - LOCAL_ONLY == ONLINE
 
 
 def test_audio_is_never_written_to_disk(
