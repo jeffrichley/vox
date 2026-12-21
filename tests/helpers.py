@@ -7,9 +7,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from vox.agents import Agent
 from vox.connection import Endpoint
 from vox.daemon import Daemon
 from vox.engine import Engine, MicPermissionError
+from vox.protocol import InboxMessage
 
 
 @dataclass
@@ -107,13 +109,33 @@ class FakePaste:
 
 @dataclass
 class FakeHarnessAdapter:
-    """Harness adapter stand-in: records what it was asked to deliver."""
+    """Harness adapter stand-in: records what it was asked to do.
 
-    name: str = "fake-harness"
-    delivered: list[tuple[str, str]] = field(default_factory=list)
+    Set `wait_only` for a pull-style harness (the core never calls `deliver`),
+    `accept` False for a push the harness refuses, `crash` for one that raises.
+    """
 
-    def deliver(self, agent_id: str, text: str) -> None:
-        self.delivered.append((agent_id, text))
+    name: str = "fake_harness"
+    wakes_idle: bool = True
+    mid_turn: bool = False
+    wait_only: bool = False
+    accept: bool = True
+    crash: bool = False
+    registered: list[Agent] = field(default_factory=list)
+    unregistered: list[Agent] = field(default_factory=list)
+    delivered: list[tuple[Agent, InboxMessage]] = field(default_factory=list)
+
+    def register(self, agent: Agent) -> None:
+        self.registered.append(agent)
+
+    def unregister(self, agent: Agent) -> None:
+        self.unregistered.append(agent)
+
+    def deliver(self, agent: Agent, message: InboxMessage) -> bool:
+        self.delivered.append((agent, message))
+        if self.crash:
+            raise RuntimeError("harness is down")
+        return self.accept
 
 
 @dataclass
@@ -173,6 +195,18 @@ class DaemonThread:
     def stop(self) -> None:
         self.daemon.stop()
         self._thread.join(timeout=10)
+
+    def post(
+        self,
+        agent_id: str,
+        text: str,
+        kind: str = "message",
+        question_id: str | None = None,
+    ) -> None:
+        """Put a message in an agent's Inbox, as the routing code will."""
+        self.daemon.submit(
+            self.daemon.post(agent_id, kind, text, question_id=question_id)  # type: ignore[arg-type]  # tests pass a plain str kind
+        ).result(timeout=10)
 
 
 def run_in_thread(fn: Callable[[], None]) -> threading.Thread:

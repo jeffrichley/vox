@@ -1,0 +1,26 @@
+{
+  "description": "The session is closed; its messages wait for it to resume.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "agent_id": {
+      "title": "Agent Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "agent_id"
+  ],
+  "title": "UnregisterReply",
+  "type": "object"
+}

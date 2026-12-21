@@ -1,0 +1,238 @@
+"""The agents and their Inboxes, kept on disk so they survive a Daemon restart.
+
+An agent is one running session of a harness. The store hands out names (the repo,
+then "vox 2"), keeps a closed session's messages until it resumes, and deletes what is
+older than the lifetime. It knows nothing of harnesses beyond their name.
+"""
+
+import json
+import sqlite3
+import threading
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePath
+from uuid import uuid4
+
+from vox.protocol import InboxMessage, MessageKind
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS agents (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    harness TEXT NOT NULL,
+    session TEXT,
+    folder TEXT NOT NULL,
+    tty TEXT,
+    env TEXT NOT NULL,
+    closed_at INTEGER,
+    UNIQUE (harness, session)
+);
+CREATE TABLE IF NOT EXISTS messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    question_id TEXT,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    delivered_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS messages_by_agent ON messages (agent_id, seq);
+"""
+
+
+@dataclass(frozen=True)
+class Agent:
+    """One registered session."""
+
+    id: str
+    name: str
+    harness: str
+    """The harness's name; empty for a manual registration."""
+    session: str | None
+    folder: str
+    tty: str | None
+    env: dict[str, str] = field(default_factory=dict)
+
+
+def _stamp(moment: datetime) -> int:
+    return int(moment.timestamp() * 1_000_000)
+
+
+def _moment(stamp: int) -> datetime:
+    return datetime.fromtimestamp(stamp / 1_000_000, UTC)
+
+
+def _base_name(folder: str) -> str:
+    return PurePath(folder).name or "agent"
+
+
+class AgentStore:
+    """Agents and their messages in one SQLite file; safe to call from any thread."""
+
+    def __init__(self, path: Path) -> None:
+        """Open (creating if needed) the store at `path`."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        with self._lock, self._db:
+            self._db.executescript(_SCHEMA)
+
+    def close(self) -> None:
+        """Close the file."""
+        with self._lock:
+            self._db.close()
+
+    # --- agents --------------------------------------------------------------
+
+    def register(
+        self,
+        *,
+        harness: str,
+        session: str | None,
+        folder: str,
+        tty: str | None,
+        env: dict[str, str],
+    ) -> tuple[Agent, bool]:
+        """The agent for this session, new or resumed; True when it was resumed.
+
+        The name is picked inside the same lock as the insert, so two sessions
+        registering at the same moment never share one.
+        """
+        with self._lock, self._db:
+            row = (
+                self._db.execute(
+                    "SELECT id FROM agents WHERE harness = ? AND session = ?",
+                    (harness, session),
+                ).fetchone()
+                if session is not None
+                else None
+            )
+            if row:
+                self._db.execute(
+                    "UPDATE agents SET folder = ?, tty = ?, env = ?, closed_at = NULL"
+                    " WHERE id = ?",
+                    (folder, tty, json.dumps(env), row["id"]),
+                )
+                return self._known(row["id"]), True
+            agent_id = uuid4().hex[:8]
+            self._db.execute(
+                "INSERT INTO agents (id, name, harness, session, folder, tty, env)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    agent_id,
+                    self._free_name(_base_name(folder)),
+                    harness,
+                    session,
+                    folder,
+                    tty,
+                    json.dumps(env),
+                ),
+            )
+            return self._known(agent_id), False
+
+    def get(self, agent_id: str) -> Agent | None:
+        """The agent with this ID, if any."""
+        with self._lock:
+            return self._agent(agent_id)
+
+    def close_session(self, agent_id: str, now: datetime) -> None:
+        """Mark the session closed; its messages wait for it to resume."""
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE agents SET closed_at = ? WHERE id = ?", (_stamp(now), agent_id)
+            )
+
+    def _free_name(self, base: str) -> str:
+        taken = {
+            row["name"].casefold()
+            for row in self._db.execute("SELECT name FROM agents")
+        }
+        name, number = base, 1
+        while name.casefold() in taken:
+            number += 1
+            name = f"{base} {number}"
+        return name
+
+    def _known(self, agent_id: str) -> Agent:
+        agent = self._agent(agent_id)
+        assert agent is not None  # just written in this transaction
+        return agent
+
+    def _agent(self, agent_id: str) -> Agent | None:
+        row = self._db.execute(
+            "SELECT * FROM agents WHERE id = ?", (agent_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return Agent(
+            id=row["id"],
+            name=row["name"],
+            harness=row["harness"],
+            session=row["session"],
+            folder=row["folder"],
+            tty=row["tty"],
+            env=json.loads(row["env"]),
+        )
+
+    # --- messages ------------------------------------------------------------
+
+    def add_message(
+        self,
+        agent_id: str,
+        kind: MessageKind,
+        text: str,
+        question_id: str | None,
+        now: datetime,
+    ) -> InboxMessage:
+        """Put a message in the agent's Inbox."""
+        message = InboxMessage(
+            id=uuid4().hex[:8], kind=kind, question_id=question_id, text=text, time=now
+        )
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO messages (id, agent_id, kind, question_id, text,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (message.id, agent_id, kind, question_id, text, _stamp(now)),
+            )
+        return message
+
+    def messages(self, agent_id: str, *, include_read: bool) -> list[InboxMessage]:
+        """The agent's messages, oldest first; unread only unless `include_read`."""
+        query = "SELECT * FROM messages WHERE agent_id = ?"
+        if not include_read:
+            query += " AND delivered_at IS NULL"
+        with self._lock:
+            rows = self._db.execute(query + " ORDER BY seq", (agent_id,)).fetchall()
+        return [
+            InboxMessage(
+                id=row["id"],
+                kind=row["kind"],
+                question_id=row["question_id"],
+                text=row["text"],
+                time=_moment(row["created_at"]),
+            )
+            for row in rows
+        ]
+
+    def mark_delivered(self, message_ids: list[str], now: datetime) -> None:
+        """Remember these messages were delivered; they stay re-readable."""
+        with self._lock, self._db:
+            self._db.executemany(
+                "UPDATE messages SET delivered_at = COALESCE(delivered_at, ?)"
+                " WHERE id = ?",
+                [(_stamp(now), message_id) for message_id in message_ids],
+            )
+
+    def purge(self, now: datetime, lifetime_days: int) -> None:
+        """Delete messages older than the lifetime, and sessions closed that long."""
+        cutoff = _stamp(now - timedelta(days=lifetime_days))
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM messages WHERE created_at < ?", (cutoff,))
+            self._db.execute(
+                "DELETE FROM messages WHERE agent_id IN"
+                " (SELECT id FROM agents WHERE closed_at < ?)",
+                (cutoff,),
+            )
+            self._db.execute("DELETE FROM agents WHERE closed_at < ?", (cutoff,))

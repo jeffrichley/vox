@@ -9,6 +9,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
 
+from vox.agents import Agent
+from vox.protocol import InboxMessage
+
 
 class Clock(Protocol):
     """The time; injected so lifetimes and timeouts are testable."""
@@ -95,12 +98,35 @@ class Paste(Protocol):
 
 
 class HarnessAdapter(Protocol):
-    """One agent harness: delivers Inbox messages to its sessions."""
+    """One agent harness: registers its sessions and delivers Inbox messages to them.
+
+    The core reads the flags and never branches on `name`, which only matches an
+    agent's `harness` to its adapter. A pull-style harness (Claude Code's hook runs
+    the waiting call `vox inbox --wait`) sets `wait_only`: the core never calls
+    `deliver`, the message waits in the Inbox for the pull.
+    """
 
     name: str
+    wakes_idle: bool
+    """A pushed message wakes a session that is idle."""
+    mid_turn: bool
+    """A pushed message reaches a session that is working, without stopping it."""
+    wait_only: bool
+    """The harness only pulls: the session reads its Inbox with the waiting call."""
 
-    def deliver(self, agent_id: str, text: str) -> None:
-        """Deliver `text` to the agent's session."""
+    def register(self, agent: Agent) -> None:
+        """A session of this harness registered (or resumed)."""
+        ...
+
+    def unregister(self, agent: Agent) -> None:
+        """A session of this harness closed."""
+        ...
+
+    def deliver(self, agent: Agent, message: InboxMessage) -> bool:
+        """Push `message` to the session; True if the harness took it.
+
+        On False the message stays in the Inbox for the session to pull.
+        """
         ...
 
 

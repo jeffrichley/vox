@@ -23,6 +23,8 @@ from vox.protocol import ProtocolError
 app = typer.Typer(help="Local voice dictation.")
 config_app = typer.Typer(help="Read and change settings through the Daemon.")
 app.add_typer(config_app, name="config")
+agent_app = typer.Typer(help="Register agent sessions with the Daemon.")
+app.add_typer(agent_app, name="agent")
 console = Console()
 err_console = Console(stderr=True)
 
@@ -118,6 +120,76 @@ def text(*, as_json: JsonFlag = False) -> None:
     """Print the text of the last Dictation."""
     reply = request("text", as_json)
     typer.echo(json.dumps(reply) if as_json else reply["text"])
+
+
+AgentOption = Annotated[
+    str,
+    typer.Option(
+        "--agent", envvar="VOX_AGENT", help="The agent ID from `vox agent register`."
+    ),
+]
+
+
+@agent_app.command(name="register")
+def agent_register(
+    session: Annotated[str | None, typer.Option(help="The session's ID.")] = None,
+    harness: Annotated[str | None, typer.Option(help="The harness's name.")] = None,
+    folder: Annotated[
+        str | None, typer.Option(help="The session's folder; default here.")
+    ] = None,
+    tty: Annotated[str | None, typer.Option(help="The agent process's tty.")] = None,
+    *,
+    as_json: JsonFlag = False,
+) -> None:
+    """Register an agent session; prints its agent ID, to pass to `vox inbox`."""
+    reply = request(
+        "register",
+        as_json,
+        {
+            "session": session,
+            "harness": harness,
+            "folder": os.getcwd() if folder is None else folder,
+            "tty": tty,
+        },
+    )
+    if as_json:
+        typer.echo(json.dumps(reply))
+        return
+    console.print(f"{reply['agent_id']} ({reply['name']})", markup=False)
+
+
+@agent_app.command(name="unregister")
+def agent_unregister(agent: str, *, as_json: JsonFlag = False) -> None:
+    """Tell vox an agent session closed; its messages wait for it to resume."""
+    reply = request("unregister", as_json, {"agent": agent})
+    if as_json:
+        typer.echo(json.dumps(reply))
+
+
+@app.command()
+def inbox(
+    agent: AgentOption,
+    timeout: Annotated[
+        float | None, typer.Option(help="Seconds to wait; default `[inbox]`, 55.")
+    ] = None,
+    *,
+    wait: Annotated[bool, typer.Option("--wait", help="Wait for a message.")] = False,
+    all_messages: Annotated[
+        bool, typer.Option("--all", help="Also re-read delivered messages.")
+    ] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Read the messages spoken to an agent."""
+    reply = request(
+        "inbox",
+        as_json,
+        {"agent": agent, "wait": wait, "timeout": timeout, "all": all_messages},
+    )
+    if as_json:
+        typer.echo(json.dumps(reply))
+        return
+    for message in reply["messages"]:
+        console.print(f"[{message['kind']}] {message['text']}", markup=False)
 
 
 def _show(value: object) -> str:

@@ -1,0 +1,68 @@
+{
+  "additionalProperties": false,
+  "description": "A session announcing itself; a Harness adapter's hook fills in what it knows.",
+  "properties": {
+    "session": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The harness's session ID; the same one resumes.",
+      "title": "Session"
+    },
+    "harness": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The harness's name, if vox has an adapter for it.",
+      "title": "Harness"
+    },
+    "folder": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The session's folder; the agent is named after it.",
+      "title": "Folder"
+    },
+    "tty": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The tty of the agent's process.",
+      "title": "Tty"
+    },
+    "env": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The terminal's environment variables.",
+      "title": "Env",
+      "type": "object"
+    }
+  },
+  "title": "RegisterArgs",
+  "type": "object"
+}

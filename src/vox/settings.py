@@ -119,6 +119,7 @@ class DaemonSettings(_Section):
     """The Daemon itself."""
 
     socket: str = setting("", restart_only=True)  # empty: in the vox home
+    agents_allowed: bool = setting(False)  # agent access is off until allowed once
 
 
 class Settings(_Section):
