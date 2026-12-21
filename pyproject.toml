@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.14.4",
     "rich>=13.0",
+    "tomlkit>=0.15.3",
     "typer>=0.12",
 ]
 
