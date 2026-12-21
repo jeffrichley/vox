@@ -128,8 +128,11 @@ def agent_in_focus(focus: Focus, agents: list[Agent]) -> Agent | None:
 
     A pane or tty the terminal reports is matched against the agents' registered tty
     and terminal environment; a terminal that gives neither (the generic fallback)
-    is matched by the process it reports being an ancestor of the agent.
+    is matched by the process it reports being an ancestor of the agent. A terminal
+    that gives only a folder (Ghostty) finds the agent only if it is the one in that
+    folder; two in one folder leave routing to its other rules.
     """
+    found: list[Agent] = []
     if focus.tty or focus.pane_id:
         found = [
             a
@@ -137,11 +140,15 @@ def agent_in_focus(focus: Focus, agents: list[Agent]) -> Agent | None:
             if (focus.tty and a.tty and _tty(a.tty) == _tty(focus.tty))
             or (focus.pane_id and focus.pane_id in a.env.values())
         ]
-    elif focus.pid is not None:
+    if not found and focus.folder and not focus.tty:
+        found = [a for a in agents if _folder(a.folder) == _folder(focus.folder)]
+    elif focus.pid is not None and not (focus.tty or focus.pane_id or focus.folder):
         found = [a for a in agents if focus.pid in a.lineage]
-    else:
-        found = []
     return found[0] if len(found) == 1 else None
+
+
+def _folder(folder: str) -> str:
+    return folder.rstrip("/")
 
 
 def _tty(tty: str) -> str:

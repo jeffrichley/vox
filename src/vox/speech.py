@@ -14,6 +14,7 @@ from vox.models import ensure_speech_model, ensure_voice_model
 from vox.pcm import from_floats, to_floats
 
 VAD_WINDOW = 512
+MIN_SPEECH_SECONDS = 0.25
 
 
 class SherpaVoiceDetector:
@@ -35,20 +36,32 @@ class SherpaVoiceDetector:
         """Find (or download) the Silero model."""
         self._model = ensure_voice_model(self._models)
 
-    def speech_only(self, audio: bytes) -> bytes:
-        """`audio` with the silence cut out; empty if nobody spoke."""
+    def _detector(self, seconds: float, min_speech_seconds: float) -> Any:  # noqa: ANN401 - sherpa's object
         import sherpa_onnx  # noqa: PLC0415 - loaded only with the real Engine
 
         config: Any = sherpa_onnx.VadModelConfig()
         config.silero_vad.model = str(self._model)
         config.silero_vad.threshold = self._threshold
         config.silero_vad.min_silence_duration = self._min_silence
+        config.silero_vad.min_speech_duration = min_speech_seconds
         config.silero_vad.window_size = VAD_WINDOW
         config.sample_rate = SAMPLE_RATE
-        samples = to_floats(audio)
-        detector = sherpa_onnx.VoiceActivityDetector(
-            config, buffer_size_in_seconds=len(samples) / SAMPLE_RATE + 1
+        return sherpa_onnx.VoiceActivityDetector(
+            config, buffer_size_in_seconds=seconds + 1
         )
+
+    def has_speech(self, audio: bytes) -> bool:
+        """Whether someone speaks in `audio` (give it about half a second or more)."""
+        samples = to_floats(audio)
+        detector = self._detector(len(samples) / SAMPLE_RATE, 0.05)
+        for start in range(0, len(samples) - VAD_WINDOW + 1, VAD_WINDOW):
+            detector.accept_waveform(samples[start : start + VAD_WINDOW])
+        return bool(detector.is_speech_detected())
+
+    def speech_only(self, audio: bytes) -> bytes:
+        """`audio` with the silence cut out; empty if nobody spoke."""
+        samples = to_floats(audio)
+        detector = self._detector(len(samples) / SAMPLE_RATE, MIN_SPEECH_SECONDS)
         for start in range(0, len(samples), VAD_WINDOW):
             detector.accept_waveform(samples[start : start + VAD_WINDOW])
         detector.flush()

@@ -2,13 +2,14 @@
 
 The Speaker keeps a queue of Utterances and plays them through the Engine's
 `SpeechOut`. Two seams are left for later tickets: Questions join the same queue
-with another `kind` and can `cut()` what plays (barge-in), and `_next` is the one
-place that picks which Utterance goes first (speaking order across agents).
+with `kind="question"`; `cut()` silences what plays (Barge-in, called by the Daemon
+when a dictation key goes down); and `_next` is the one place that picks which
+Utterance goes first (speaking order across agents).
 """
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -28,7 +29,11 @@ class Utterance:
     agent_id: str
     text: str
     """What is said, the agent's name already first."""
-    kind: Literal["update"] = "update"
+    kind: Literal["update", "question"] = "update"
+    question_id: str | None = None
+    """The Question spoken, for `kind="question"`."""
+    open_mic: bool = False
+    """Whether the mic opens for the answer once a Question has been spoken."""
 
 
 class Speaker:
@@ -43,12 +48,14 @@ class Speaker:
         mic_off: Callable[[], None],
         mic_on: Callable[[], None],
         on_error: Callable[[str], None],
+        listen: Callable[[Utterance], Awaitable[None]],
     ) -> None:
         """Speak through `out` with the voice `voice()` names at each play.
 
         `dictating()` says whether the person is dictating (replies wait). `mic_off`
         and `mic_on` close and reopen the mic around speech. `on_error` hears why a
-        reply could not be spoken.
+        reply could not be spoken. After an open-mic Question is spoken to its end (not
+        cut off) the mic is reopened and `listen` runs until the answer is in.
         """
         self._out = out
         self._voice = voice
@@ -56,6 +63,8 @@ class Speaker:
         self._mic_off = mic_off
         self._mic_on = mic_on
         self._on_error = on_error
+        self._listen = listen
+        self._was_cut = False
         self._queue: list[Utterance] = []
         self._wake = asyncio.Event()
         self.speaking: Utterance | None = None
@@ -79,6 +88,7 @@ class Speaker:
     def cut(self) -> None:
         """Silence what plays at once; a cut reply is not replayed."""
         if self.speaking:
+            self._was_cut = True
             self._out.stop()
 
     def prepare(self) -> None:
@@ -109,14 +119,21 @@ class Speaker:
             if not spoke:
                 self._mic_off()  # turn-based: no echo to cancel
                 spoke = True
+            self._was_cut = False
             self.speaking = utterance
+            finished = False
             try:
                 await asyncio.to_thread(self._out.speak, utterance.text, self._voice())
+                finished = not self._was_cut
             except Exception as error:  # a voice failing must not stop the queue
                 logger.warning("speech failed for %s: %s", utterance.id, error)
                 self._on_error(str(error))
             finally:
                 self.speaking = None
             logs.debug_text(logger, f"spoke {utterance.id}", utterance.text)
+            if finished and utterance.kind == "question" and utterance.open_mic:
+                self._mic_on()  # the answer needs the mic back before anything else
+                spoke = False
+                await self._listen(utterance)
         if spoke:
             self._mic_on()
