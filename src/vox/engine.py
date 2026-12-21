@@ -355,17 +355,20 @@ class Engine:
         display: Display = NoDisplay()
         paste: Paste = unbuilt  # type: ignore[assignment]  # nothing to paste with off the Mac
         front_pid: Callable[[], int | None] = lambda: None  # noqa: E731 - no front app known off the Mac
+        front_bundle: Callable[[], str | None] = lambda: None  # noqa: E731
         if sys.platform == "darwin":
             from vox.mac import (  # noqa: PLC0415
                 MacClipboard,
                 MacDisplay,
                 MacHotkeys,
                 MacKeystrokes,
+                mac_front_bundle,
                 mac_front_pid,
             )
             from vox.paste import ClipboardPaste  # noqa: PLC0415
 
-            hotkeys, display, front_pid = MacHotkeys(), MacDisplay(), mac_front_pid
+            hotkeys, display = MacHotkeys(), MacDisplay()
+            front_pid, front_bundle = mac_front_pid, mac_front_bundle
             paste = ClipboardPaste(MacClipboard(), MacKeystrokes())
         return cls(
             clock=SystemClock(),
@@ -377,6 +380,6 @@ class Engine:
             hotkeys=hotkeys,
             display=display,
             harnesses=harness_adapters(),
-            terminals=terminal_adapters(front_pid),
+            terminals=terminal_adapters(front_pid, front_bundle),
             processes=PsProcesses(),
         )
