@@ -51,8 +51,8 @@ async def _list_tools(
 def _with_who(
     ctx: ServerRequestContext[Any], op: str, arguments: dict[str, Any] | None
 ) -> dict[str, Any] | None:
-    """A setting change names the agent that made it; the agent cannot pose as the person."""
-    if op != "config_set":
+    """A settings call names the agent that made it; the agent cannot pose as the person."""
+    if op not in {"config_list", "config_get", "config_set"}:
         return arguments
     given = (arguments or {}).get("who")
     params = ctx.session.client_params

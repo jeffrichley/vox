@@ -10,10 +10,12 @@ from mcp.types import CallToolResult, TextContent
 from typer.testing import CliRunner
 
 from tests.helpers import DaemonThread, FakeEngine
+from vox import client
 from vox.cli import app
 from vox.connection import Endpoint
 from vox.daemon import OPERATIONS
 from vox.mcp_surface import build_server
+from vox.protocol import ErrorKind, ProtocolError
 
 
 def call_tool(name: str, args: dict[str, object] | None = None) -> CallToolResult:
@@ -75,9 +77,14 @@ def test_vox_mcp_is_a_command(cli: CliRunner) -> None:
     assert "mcp" in cli.invoke(app, ["--help"]).output
 
 
+def allow_agents(cli: CliRunner) -> None:
+    cli.invoke(app, ["config", "set", "daemon.agents_allowed", "true"])
+
+
 def test_config_list_and_get_match_the_cli_json(
     cli: CliRunner, daemon: DaemonThread
 ) -> None:
+    allow_agents(cli)
     listed = payload(call_tool("vox_config_list"))
     assert listed == json.loads(cli.invoke(app, ["config", "list", "--json"]).output)
     got = payload(call_tool("vox_config_get", {"key": "speaking.voice"}))
@@ -86,6 +93,7 @@ def test_config_list_and_get_match_the_cli_json(
 
 
 def test_config_set_matches_the_cli_json(cli: CliRunner, daemon: DaemonThread) -> None:
+    allow_agents(cli)
     result = call_tool("vox_config_set", {"key": "speaking.voice", "value": "alba"})
     assert not result.is_error
     cli_set = cli.invoke(app, ["config", "set", "speaking.voice", "alba", "--json"])
@@ -94,8 +102,9 @@ def test_config_set_matches_the_cli_json(cli: CliRunner, daemon: DaemonThread) -
 
 
 def test_the_audit_log_names_the_agent(
-    daemon: DaemonThread, caplog: pytest.LogCaptureFixture
+    cli: CliRunner, daemon: DaemonThread, caplog: pytest.LogCaptureFixture
 ) -> None:
+    allow_agents(cli)
     with caplog.at_level(logging.INFO, logger="vox.settings"):
         call_tool(
             "vox_config_set",
@@ -105,18 +114,20 @@ def test_the_audit_log_names_the_agent(
 
 
 def test_an_agent_cannot_pose_as_the_person(
-    daemon: DaemonThread, caplog: pytest.LogCaptureFixture
+    cli: CliRunner, daemon: DaemonThread, caplog: pytest.LogCaptureFixture
 ) -> None:
+    allow_agents(cli)
     with caplog.at_level(logging.INFO, logger="vox.settings"):
         call_tool(
             "vox_config_set", {"key": "speaking.voice", "value": "alba", "who": "cli"}
         )
-    assert "by cli" not in caplog.text
+    assert "by agent cli" in caplog.text
 
 
 def test_an_agents_change_shows_a_notice_and_speaks_nothing(
-    daemon: DaemonThread, fakes: FakeEngine
+    cli: CliRunner, daemon: DaemonThread, fakes: FakeEngine
 ) -> None:
+    allow_agents(cli)
     call_tool(
         "vox_config_set", {"key": "speaking.voice", "value": "alba", "who": "Travel"}
     )
@@ -131,7 +142,8 @@ def test_the_persons_change_shows_no_notice(
     assert fakes.display.notices == []
 
 
-def test_a_change_is_global_not_per_agent(daemon: DaemonThread) -> None:
+def test_a_change_is_global_not_per_agent(cli: CliRunner, daemon: DaemonThread) -> None:
+    allow_agents(cli)
     call_tool("vox_config_set", {"key": "speaking.voice", "value": "alba", "who": "A"})
     got = payload(call_tool("vox_config_get", {"key": "speaking.voice", "who": "B"}))
     assert got["value"] == "alba"
@@ -172,3 +184,52 @@ def test_vox_say_matches_the_cli_json(cli: CliRunner, daemon: DaemonThread) -> N
     agent = json.loads(cli.invoke(app, ["agent", "register", "--json"]).output)
     reply = payload(call_tool("vox_say", {"agent": agent["agent_id"], "text": "hi"}))
     assert set(reply) == {"protocol", "ok", "id", "dropped"}
+
+
+def error_kind(result: CallToolResult) -> object:
+    assert result.is_error
+    return payload(result)["error"]["kind"]  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("vox_config_list", {}),
+        ("vox_config_get", {"key": "speaking.voice"}),
+        ("vox_config_set", {"key": "speaking.voice", "value": "alba"}),
+    ],
+)
+def test_config_over_mcp_is_refused_while_agents_are_not_allowed(
+    daemon: DaemonThread, tool: str, args: dict[str, object]
+) -> None:
+    assert error_kind(call_tool(tool, args)) == "agents_not_allowed"
+    assert daemon.daemon.settings.current.speaking.voice != "alba"
+
+
+def test_vox_status_stays_allowed_while_agents_are_not_allowed(
+    daemon: DaemonThread,
+) -> None:
+    assert not call_tool("vox_status").is_error
+
+
+@pytest.mark.parametrize("who", [None, "Travel", "cli"])
+def test_an_agent_can_never_set_agents_allowed(
+    cli: CliRunner, daemon: DaemonThread, who: str | None
+) -> None:
+    allow_agents(cli)
+    args: dict[str, object] = {"key": "daemon.agents_allowed", "value": False}
+    if who:
+        args["who"] = who
+    assert error_kind(call_tool("vox_config_set", args)) == "agents_not_allowed"
+    assert daemon.daemon.settings.current.daemon.agents_allowed is True
+
+
+def test_an_agent_who_over_the_wire_cannot_set_agents_allowed(
+    daemon: DaemonThread,
+) -> None:
+    with pytest.raises(ProtocolError) as refused:
+        client.call(
+            "config_set",
+            {"key": "daemon.agents_allowed", "value": True, "who": "agent Travel"},
+        )
+    assert refused.value.kind == ErrorKind.AGENTS_NOT_ALLOWED

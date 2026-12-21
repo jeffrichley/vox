@@ -80,7 +80,10 @@ dotted (`speaking.voice`). Schemas: [`config_list.json`](../schemas/config_list.
   `agent <name>` itself (the name is the optional `who` argument, else the MCP client's
   name), so an agent cannot pose as the person. An agent's change is logged with that
   `who` and shows an on-screen notice ("Travel set voice → alba"); nothing is spoken.
-  Changes are global: no per-agent overrides.
+  Changes are global: no per-agent overrides. While `daemon.agents_allowed` is off, an
+  agent's `config_list/get/set` are refused `agents_not_allowed` (`vox_status` stays
+  allowed). An agent can never set `daemon.agents_allowed`: only the person can, like
+  unmute.
 
 `vox config edit` opens the file in `$VISUAL`/`$EDITOR`; the Daemon picks up the edit.
 

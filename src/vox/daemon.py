@@ -1027,6 +1027,17 @@ def _refuse(error: SettingsError) -> ProtocolError:
     return ProtocolError(ErrorKind(error.kind), error.message)
 
 
+AGENT_ACCESS_KEY = "daemon.agents_allowed"
+
+
+def _config_asker(daemon: Daemon, args: dict[str, Any]) -> str:
+    """Who asked; an agent asking is refused while the person has not allowed agents."""
+    who = args.get("who", "cli")
+    if isinstance(who, str) and who.startswith(AGENT_PREFIX):
+        daemon.require_agents_allowed()
+    return who if isinstance(who, str) else "cli"
+
+
 def _key(args: dict[str, Any]) -> str:
     key = args.get("key")
     if not isinstance(key, str):
@@ -1035,8 +1046,9 @@ def _key(args: dict[str, Any]) -> str:
 
 
 @operation("config_list", reply=ConfigListReply)
-async def config_list(daemon: Daemon, args: dict[str, Any]) -> ConfigListReply:  # noqa: ARG001
+async def config_list(daemon: Daemon, args: dict[str, Any]) -> ConfigListReply:
     """Every setting."""
+    _config_asker(daemon, args)
     store = daemon.settings
     store.reload_if_changed()  # a hand edit just made is seen before we answer
     return ConfigListReply(
@@ -1052,6 +1064,7 @@ async def config_list(daemon: Daemon, args: dict[str, Any]) -> ConfigListReply: 
 @operation("config_get", reply=ConfigGetReply)
 async def config_get(daemon: Daemon, args: dict[str, Any]) -> ConfigGetReply:
     """One setting."""
+    _config_asker(daemon, args)
     store, key = daemon.settings, _key(args)
     try:
         value = store.get(key)
@@ -1072,6 +1085,10 @@ async def config_set(daemon: Daemon, args: dict[str, Any]) -> ConfigSetReply:
     who = args.get("who", "cli")
     if "value" not in args or not isinstance(who, str):
         raise ProtocolError(ErrorKind.INVALID_REQUEST, "`value` is required.")
+    if _config_asker(daemon, args).startswith(AGENT_PREFIX) and key == AGENT_ACCESS_KEY:
+        raise ProtocolError(
+            ErrorKind.AGENTS_NOT_ALLOWED, f"Only the person can change `{key}`."
+        )
     try:
         store.set(key, args["value"], who=who)
     except SettingsError as error:
