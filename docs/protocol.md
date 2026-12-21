@@ -99,3 +99,12 @@ One request line, one reply line, newline-delimited JSON; the Daemon listens onl
 this machine (a Unix socket in `$VOX_HOME`, default `~/.vox`, mode 0600; TCP on
 127.0.0.1 on Windows). Request: `{"protocol": 1, "op": "status", "args": {}}`.
 Only one Daemon runs per person: a second `vox daemon` refuses to start.
+
+## Privacy and reports
+
+`vox status --json` gains `update_available` (a newer released version, or `null`) from
+the daily update check, which `daemon.check_for_updates` turns off. A crash inside an
+operation answers `internal_error`; the crash report is written to the Daemon's log
+folder (type and frames, no message). `vox report [--output FILE]` is local only, with
+no protocol operation: it zips the version, OS, settings, logs without `debug` lines
+and crash reports.
