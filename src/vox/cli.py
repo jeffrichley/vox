@@ -79,3 +79,29 @@ def status(*, as_json: JsonFlag = False) -> None:
         f"Daemon running (pid {reply['daemon']['pid']}), mic {reply['mic']}, {state}, "
         f"{reply['pending_questions']} pending Questions"
     )
+
+
+@app.command()
+def start(*, as_json: JsonFlag = False) -> None:
+    """Start a Dictation by hand; `vox stop` ends it."""
+    reply = request("start", as_json)
+    if as_json:
+        typer.echo(json.dumps(reply))
+        return
+    console.print(
+        f"Listening (Dictation {reply['dictation_id']}). Say it, then `vox stop`."
+    )
+
+
+@app.command()
+def stop(*, as_json: JsonFlag = False) -> None:
+    """End the Dictation and print what was said."""
+    reply = request("stop", as_json)
+    typer.echo(json.dumps(reply) if as_json else reply["text"])
+
+
+@app.command()
+def text(*, as_json: JsonFlag = False) -> None:
+    """Print the text of the last Dictation."""
+    reply = request("text", as_json)
+    typer.echo(json.dumps(reply) if as_json else reply["text"])

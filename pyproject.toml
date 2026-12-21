@@ -7,6 +7,8 @@ dependencies = [
     "mcp>=2.4.0",
     "pydantic>=2.14.4",
     "rich>=13.0",
+    "sherpa-onnx>=2.0.4",
+    "sounddevice>=0.5.6",
     "typer>=0.12",
 ]
 
@@ -100,15 +102,25 @@ strict = true
 warn_unused_ignores = true
 files = ["src/vox"]
 
+# sherpa-onnx and sounddevice ship no type information.
+[[tool.mypy.overrides]]
+module = ["sherpa_onnx", "sounddevice"]
+ignore_missing_imports = true
+
 [tool.vulture]
 paths = ["src"]
 min_confidence = 80
-# Parameters of the Engine's Protocol methods: declared for implementers, unused here.
-ignore_names = ["audio", "agent_id"]
+# Parameters of the Engine's Protocol methods and of PortAudio's callback: declared
+# for implementers, unused here.
+ignore_names = ["audio", "agent_id", "frames", "time", "status"]
 
 [tool.coverage.run]
 source = ["src/vox"]
 branch = true
+# These two drive real hardware and real models, which `just check` never loads: the
+# mic is tested on the Mac CI runner only (tests/test_audio_mac.py), the models in
+# `just bench`.
+omit = ["src/vox/audio.py", "src/vox/speech.py"]
 
 [tool.coverage.report]
 fail_under = 85
@@ -119,6 +131,7 @@ exclude_lines = [
     "raise NotImplementedError",
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
+    '^\s+\.\.\.$',  # Protocol method bodies
 ]
 
 # The commit-message convention only; nothing here releases.

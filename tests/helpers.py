@@ -9,7 +9,7 @@ from pathlib import Path
 
 from vox.connection import Endpoint
 from vox.daemon import Daemon
-from vox.engine import Engine
+from vox.engine import Engine, MicPermissionError
 
 
 @dataclass
@@ -31,6 +31,16 @@ class FakeAudioIn:
 
     chunks: list[bytes] = field(default_factory=list)
     recording: bool = False
+    opened: int = 0
+    deny: bool = False
+
+    def open(self) -> None:
+        if self.deny:
+            raise MicPermissionError("denied")
+        self.opened += 1
+
+    def close(self) -> None:
+        pass
 
     def start(self) -> None:
         self.recording = True
@@ -43,12 +53,32 @@ class FakeAudioIn:
 
 
 @dataclass
+class FakeVoiceDetector:
+    """Voice detection stand-in: passes audio through, or finds none if `silent`."""
+
+    silent: bool = False
+    prepared: int = 0
+
+    def prepare(self) -> None:
+        self.prepared += 1
+
+    def speech_only(self, audio: bytes) -> bytes:
+        return b"" if self.silent else audio
+
+
+@dataclass
 class FakeSpeechToText:
     """Speech-to-text stand-in: returns the text a test set."""
 
     text: str = ""
+    prepared: int = 0
+    heard: list[bytes] = field(default_factory=list)
 
-    def transcribe(self, audio: bytes) -> str:  # noqa: ARG002
+    def prepare(self) -> None:
+        self.prepared += 1
+
+    def transcribe(self, audio: bytes) -> str:
+        self.heard.append(audio)
         return self.text
 
 
@@ -103,6 +133,7 @@ class FakeEngine:
 
     clock: FakeClock = field(default_factory=FakeClock)
     audio_in: FakeAudioIn = field(default_factory=FakeAudioIn)
+    voice_detector: FakeVoiceDetector = field(default_factory=FakeVoiceDetector)
     speech_to_text: FakeSpeechToText = field(default_factory=FakeSpeechToText)
     speech_out: FakeSpeechOut = field(default_factory=FakeSpeechOut)
     paste: FakePaste = field(default_factory=FakePaste)
@@ -113,6 +144,7 @@ class FakeEngine:
         return Engine(
             clock=self.clock,
             audio_in=self.audio_in,
+            voice_detector=self.voice_detector,
             speech_to_text=self.speech_to_text,
             speech_out=self.speech_out,
             paste=self.paste,
