@@ -1,11 +1,10 @@
-"""The Harness adapters, one module each."""
+"""The Harness adapters, one module each, listed in one place."""
 
 from vox.adapters.claude_code import ClaudeCodeAdapter
+from vox.adapters.opencode import OpenCodeAdapter
 from vox.engine import HarnessAdapter
 
 
-def default_harnesses() -> list[HarnessAdapter]:
-    """Every Harness adapter the real Engine runs; adding one is one line here."""
-    return [
-        ClaudeCodeAdapter(),
-    ]
+def harness_adapters() -> list[HarnessAdapter]:
+    """Every Harness adapter vox ships; adding one is one line here."""
+    return [ClaudeCodeAdapter(), OpenCodeAdapter()]

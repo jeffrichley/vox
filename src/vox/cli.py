@@ -106,6 +106,8 @@ def status(*, as_json: JsonFlag = False) -> None:
         f"Daemon running (pid {reply['daemon']['pid']}), mic {reply['mic']}, {state}, "
         f"{reply['pending_questions']} pending Questions"
     )
+    for question in reply["questions"]:
+        console.print(f"  {question['agent']} asks: {question['text']}", markup=False)
     if reply["settings_error"]:
         err_console.print(
             f"Settings error, running the last good settings: {reply['settings_error']}",
@@ -169,6 +171,22 @@ def text(*, as_json: JsonFlag = False) -> None:
     typer.echo(json.dumps(reply) if as_json else reply["text"])
 
 
+@install_app.command(name="opencode")
+def install_opencode(
+    config_dir: Annotated[
+        Path | None,
+        typer.Option(help="OpenCode's config folder; default ~/.config/opencode."),
+    ] = None,
+) -> None:
+    """Install the OpenCode v2 plugin that registers sessions with vox."""
+    from vox.adapters.opencode import install_plugin  # noqa: PLC0415
+
+    target = install_plugin(config_dir or Path.home() / ".config" / "opencode")
+    console.print(
+        f"Installed {target}; restart OpenCode.", markup=False, soft_wrap=True
+    )
+
+
 AgentOption = Annotated[
     str,
     typer.Option(
@@ -178,13 +196,16 @@ AgentOption = Annotated[
 
 
 @agent_app.command(name="register")
-def agent_register(
+def agent_register(  # noqa: PLR0913  # each CLI option is a parameter
     session: Annotated[str | None, typer.Option(help="The session's ID.")] = None,
     harness: Annotated[str | None, typer.Option(help="The harness's name.")] = None,
     folder: Annotated[
         str | None, typer.Option(help="The session's folder; default here.")
     ] = None,
     tty: Annotated[str | None, typer.Option(help="The agent process's tty.")] = None,
+    env: Annotated[
+        list[str] | None, typer.Option(help="An environment variable, as KEY=VALUE.")
+    ] = None,
     *,
     as_json: JsonFlag = False,
 ) -> None:
@@ -197,6 +218,7 @@ def agent_register(
             "harness": harness,
             "folder": os.getcwd() if folder is None else folder,
             "tty": tty,
+            "env": dict(item.split("=", 1) for item in env or [] if "=" in item),
         },
     )
     if as_json:
@@ -258,6 +280,30 @@ def hook_claude_code(step: str) -> None:
     """Run one Claude Code hook step (`start` or `wait`); the event JSON is on stdin."""
     code = claude_code.run_hook(step, sys.stdin, sys.stderr, sys.stdout)
     raise typer.Exit(code=code)
+
+
+@app.command()
+def ask(
+    text: Annotated[str, typer.Argument(help="The Question, one or two sentences.")],
+    agent: AgentOption,
+    timeout: Annotated[
+        float | None,
+        typer.Option(help="Seconds until it expires; default off, 0 never."),
+    ] = None,
+    *,
+    as_json: JsonFlag = False,
+) -> None:
+    """Ask the person a Question and keep working; prints the question ID."""
+    reply = request("ask", as_json, {"agent": agent, "text": text, "timeout": timeout})
+    typer.echo(json.dumps(reply) if as_json else reply["question_id"])
+
+
+@app.command()
+def cancel(question: str, *, as_json: JsonFlag = False) -> None:
+    """Withdraw a Question that no longer matters."""
+    reply = request("cancel", as_json, {"question": question})
+    if as_json:
+        typer.echo(json.dumps(reply))
 
 
 def _show(value: object) -> str:

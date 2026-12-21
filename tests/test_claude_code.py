@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from tests.helpers import DaemonThread
 from vox import client
-from vox.adapters import claude_code, default_harnesses
+from vox.adapters import claude_code, harness_adapters
 from vox.adapters.claude_code import ClaudeCodeAdapter
 from vox.cli import app
 from vox.protocol import InboxMessage
@@ -64,7 +64,7 @@ def test_claude_code_is_a_pull_only_adapter_the_real_engine_runs() -> None:
     adapter = ClaudeCodeAdapter()
     assert adapter.wait_only
     assert adapter.name == "claude-code"
-    assert any(isinstance(a, ClaudeCodeAdapter) for a in default_harnesses())
+    assert any(isinstance(a, ClaudeCodeAdapter) for a in harness_adapters())
     message = InboxMessage(
         id="m", kind="message", text="hi", time="2026-01-01T00:00:00Z"
     )  # type: ignore[arg-type]

@@ -282,7 +282,7 @@ class Engine:
     def default(cls) -> "Engine":
         """The real Engine: clock, mic, voice detection and speech-to-text; rest unbuilt."""
         # Imported here so the real parts' libraries load only when the Engine is built.
-        from vox.adapters import default_harnesses  # noqa: PLC0415
+        from vox.adapters import harness_adapters  # noqa: PLC0415
         from vox.audio import SoundDeviceAudioIn  # noqa: PLC0415
         from vox.connection import vox_home  # noqa: PLC0415
         from vox.speech import SherpaSpeechToText, SherpaVoiceDetector  # noqa: PLC0415
@@ -307,5 +307,5 @@ class Engine:
             paste=paste,
             hotkeys=hotkeys,
             display=display,
-            harnesses=default_harnesses(),
+            harnesses=harness_adapters(),
         )

@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "description": "A Question to put to the person.",
+  "properties": {
+    "agent": {
+      "description": "The agent ID from `register`.",
+      "title": "Agent",
+      "type": "string"
+    },
+    "text": {
+      "description": "The Question, one or two sentences.",
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "timeout": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Seconds until an unanswered Question expires; 0 never; default is the `[questions]` setting (off).",
+      "title": "Timeout"
+    }
+  },
+  "required": [
+    "agent",
+    "text"
+  ],
+  "title": "AskArgs",
+  "type": "object"
+}
