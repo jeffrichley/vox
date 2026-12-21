@@ -114,3 +114,22 @@ class StatusReply(Reply):
     mic: Literal["idle", "recording"]
     muted: bool
     pending_questions: int
+
+
+class StartReply(Reply):
+    """A hand Dictation began."""
+
+    dictation_id: str
+
+
+class StopReply(Reply):
+    """A hand Dictation ended with this text."""
+
+    dictation_id: str
+    text: str
+
+
+class TextReply(Reply):
+    """The text of the last Dictation; empty if there has been none."""
+
+    text: str

@@ -31,6 +31,22 @@ Daemon, mic, mute and pending Questions. Schema: [`schemas/status.json`](../sche
 }
 ```
 
+## Dictating by hand
+
+`vox start`, `vox stop` and `vox text` (each takes `--json`). One Dictation runs at a
+time: `start` while one runs fails `mic_busy`; `stop` with none running fails
+`invalid_request`. Audio between the Daemon's mic and its speech parts is 16 kHz mono
+16-bit PCM. Schemas: [`start.json`](../schemas/start.json),
+[`stop.json`](../schemas/stop.json), [`text.json`](../schemas/text.json).
+
+```json
+{"protocol": 1, "ok": true, "dictation_id": "3fa9c1b2"}
+{"protocol": 1, "ok": true, "dictation_id": "3fa9c1b2", "text": "hello there"}
+{"protocol": 1, "ok": true, "text": "hello there"}
+```
+
+`start`, `stop` and `text` reply in that order. `text` is empty before any Dictation.
+
 ## Errors
 
 Schema: [`schemas/error.json`](../schemas/error.json). Each `message` says how to fix
