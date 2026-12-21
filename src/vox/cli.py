@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tomllib
 from importlib.metadata import version
 from pathlib import Path
@@ -15,6 +16,7 @@ import typer
 from rich.console import Console
 
 from vox import client, logs, report, updates
+from vox.adapters import claude_code
 from vox.connection import Endpoint, vox_home
 from vox.daemon import Daemon, DaemonAlreadyRunningError
 from vox.engine import Engine, SystemClock
@@ -27,6 +29,10 @@ config_app = typer.Typer(help="Read and change settings through the Daemon.")
 app.add_typer(config_app, name="config")
 agent_app = typer.Typer(help="Register agent sessions with the Daemon.")
 app.add_typer(agent_app, name="agent")
+install_app = typer.Typer(help="Install vox into an agent harness.")
+app.add_typer(install_app, name="install")
+hook_app = typer.Typer(help="The hooks a harness runs; not for typing.", hidden=True)
+app.add_typer(hook_app, name="hook")
 console = Console()
 err_console = Console(stderr=True)
 
@@ -231,6 +237,27 @@ def inbox(
         return
     for message in reply["messages"]:
         console.print(f"[{message['kind']}] {message['text']}", markup=False)
+
+
+@install_app.command(name="claude-code")
+def install_claude_code() -> None:
+    """Install the vox plugin into Claude Code: sessions register and hear you."""
+    root = vox_home() / "claude-code-plugin"
+    try:
+        claude_code.install(
+            root, vox=claude_code.vox_executable(), version=version("vox-core")
+        )
+    except claude_code.InstallError as error:
+        err_console.print(str(error), soft_wrap=True)
+        raise typer.Exit(code=1) from error
+    console.print("Installed the vox plugin; new Claude Code sessions pick it up.")
+
+
+@hook_app.command(name="claude-code")
+def hook_claude_code(step: str) -> None:
+    """Run one Claude Code hook step (`start` or `wait`); the event JSON is on stdin."""
+    code = claude_code.run_hook(step, sys.stdin, sys.stderr, sys.stdout)
+    raise typer.Exit(code=code)
 
 
 def _show(value: object) -> str:
