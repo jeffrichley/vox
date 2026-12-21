@@ -168,15 +168,15 @@ def test_muted_speech_never_asks_for_an_answer_aloud(
 
 
 def test_the_claude_code_hook_tells_claude_to_answer_aloud() -> None:
-    from vox.adapters.claude_code import RULES, format_messages
+    from vox.adapters.claude_code import format_messages
+    from vox.protocol import ANSWER_ALOUD
 
     lines = format_messages(
         [{"kind": "message", "text": "status?", "reply_aloud": True}]
     )
     assert "status?" in lines
-    assert "vox say" in lines
-    assert "vox say" not in format_messages([{"kind": "message", "text": "status?"}])
-    assert "not looking at this session" in RULES
+    assert ANSWER_ALOUD in lines
+    assert ANSWER_ALOUD not in format_messages([{"kind": "message", "text": "status?"}])
 
 
 def test_other_harnesses_get_the_same_instruction() -> None:

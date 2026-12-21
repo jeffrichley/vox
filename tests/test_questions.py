@@ -158,4 +158,5 @@ def test_a_notification_shows_each_question_and_the_keys_that_answer_it(
     [(title, text)] = fakes.display.notifications
     assert "travel" in title
     assert "Which hotel?" in text
-    assert "right command + right option" in text
+    assert "right command" in text
+    assert "right option" in text

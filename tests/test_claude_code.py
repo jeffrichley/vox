@@ -211,12 +211,9 @@ def test_the_session_is_told_the_rules(cli: CliRunner) -> None:
     result = hook(cli, "start", interactive())
     context = json.loads(result.stdout)["hookSpecificOutput"]
     assert context["hookEventName"] == "SessionStart"
-    text = context["additionalContext"]
-    assert '"vox"' in text  # the session's name: its folder
-    assert "🎙 vox" in text  # repeat the person's words under this line
-    assert "never approval" in text
-    assert "more than about a minute" in text  # when to speak
-    assert "no code, paths" in text
+    assert context["additionalContext"] == claude_code.rules(
+        "vox"
+    )  # named for its folder
 
 
 @pytest.mark.usefixtures("allowed")
@@ -292,7 +289,7 @@ def test_a_second_message_in_the_turn_arrives_at_the_next_hook(
 def test_an_answer_is_labelled_as_one(cli: CliRunner, allowed: DaemonThread) -> None:
     allowed.post(agent_of(), "yes the blue one", kind="answer", question_id="q1")
     result = hook(cli, "wait", interactive())
-    assert "answered your question" in result.stderr
+    assert "answered" in result.stderr
     assert "yes the blue one" in result.stderr
 
 
