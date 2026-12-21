@@ -7,7 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.helpers import DaemonThread, FakeEngine
-from vox.adapters import HARNESS_ADAPTERS
+from vox.adapters import harness_adapters
 from vox.adapters.copilot import CopilotAdapter
 from vox.adapters.cursor import CursorAdapter
 from vox.cli import app
@@ -44,7 +44,7 @@ def test_copilot_wakes_idle_and_cursor_does_not() -> None:
 
 def test_both_adapters_are_in_the_registry() -> None:
     """Adding an adapter is one list entry."""
-    assert {make().name for make in HARNESS_ADAPTERS} >= {"copilot", "cursor"}
+    assert {a.name for a in harness_adapters()} >= {"copilot", "cursor"}
 
 
 def test_install_copilot_writes_session_hooks(cli: CliRunner, tmp_path: Path) -> None:

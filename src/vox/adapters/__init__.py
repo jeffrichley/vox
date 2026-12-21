@@ -1,13 +1,11 @@
-"""Harness adapters, one module each; `HARNESS_ADAPTERS` is the one list the Engine reads."""
-
-from collections.abc import Callable
+"""The Harness adapters, one module each, listed in one place."""
 
 from vox.adapters.copilot import CopilotAdapter
 from vox.adapters.cursor import CursorAdapter
+from vox.adapters.opencode import OpenCodeAdapter
 from vox.engine import HarnessAdapter
 
-HARNESS_ADAPTERS: list[Callable[[], HarnessAdapter]] = [
-    CopilotAdapter,
-    CursorAdapter,
-]
-"""Add an adapter by adding its class here."""
+
+def harness_adapters() -> list[HarnessAdapter]:
+    """Every Harness adapter vox ships; adding one is one line here."""
+    return [OpenCodeAdapter(), CopilotAdapter(), CursorAdapter()]

@@ -18,6 +18,54 @@
       ],
       "title": "DaemonInfo",
       "type": "object"
+    },
+    "PendingQuestion": {
+      "description": "A Question waiting for its answer.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "agent_id": {
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "agent": {
+          "title": "Agent",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "time": {
+          "format": "date-time",
+          "title": "Time",
+          "type": "string"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expires At"
+        }
+      },
+      "required": [
+        "id",
+        "agent_id",
+        "agent",
+        "text",
+        "time"
+      ],
+      "title": "PendingQuestion",
+      "type": "object"
     }
   },
   "description": "The Daemon's state: Daemon, mic, mute and pending Questions.",
@@ -56,6 +104,13 @@
     "pending_questions": {
       "title": "Pending Questions",
       "type": "integer"
+    },
+    "questions": {
+      "items": {
+        "$ref": "#/$defs/PendingQuestion"
+      },
+      "title": "Questions",
+      "type": "array"
     },
     "settings_error": {
       "anyOf": [
