@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS agents (
     folder TEXT NOT NULL,
     tty TEXT,
     env TEXT NOT NULL,
+    lineage TEXT NOT NULL DEFAULT '[]',
     closed_at INTEGER,
     UNIQUE (harness, session)
 );
@@ -62,6 +63,8 @@ class Agent:
     folder: str
     tty: str | None
     env: dict[str, str] = field(default_factory=dict)
+    lineage: tuple[int, ...] = ()
+    """The agent's process, its parent and so on up: which app it runs under."""
 
 
 @dataclass(frozen=True)
@@ -105,6 +108,14 @@ class AgentStore:
             self._connection.row_factory = sqlite3.Row
             with self._connection:
                 self._connection.executescript(_SCHEMA)
+                columns = {
+                    row["name"]
+                    for row in self._connection.execute("PRAGMA table_info(agents)")
+                }
+                if "lineage" not in columns:  # a file from before routing
+                    self._connection.execute(
+                        "ALTER TABLE agents ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'"
+                    )
         return self._connection
 
     def close(self) -> None:
@@ -116,7 +127,7 @@ class AgentStore:
 
     # --- agents --------------------------------------------------------------
 
-    def register(
+    def register(  # noqa: PLR0913  # each is one thing the session tells us
         self,
         *,
         harness: str,
@@ -124,6 +135,7 @@ class AgentStore:
         folder: str,
         tty: str | None,
         env: dict[str, str],
+        lineage: list[int] | None = None,
     ) -> tuple[Agent, bool]:
         """The agent for this session, new or resumed; True when it was resumed.
 
@@ -141,15 +153,21 @@ class AgentStore:
             )
             if row:
                 self._db.execute(
-                    "UPDATE agents SET folder = ?, tty = ?, env = ?, closed_at = NULL"
-                    " WHERE id = ?",
-                    (folder, tty, json.dumps(env), row["id"]),
+                    "UPDATE agents SET folder = ?, tty = ?, env = ?, lineage = ?,"
+                    " closed_at = NULL WHERE id = ?",
+                    (
+                        folder,
+                        tty,
+                        json.dumps(env),
+                        json.dumps(lineage or []),
+                        row["id"],
+                    ),
                 )
                 return self._known(row["id"]), True
             agent_id = uuid4().hex[:8]
             self._db.execute(
-                "INSERT INTO agents (id, name, harness, session, folder, tty, env)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO agents (id, name, harness, session, folder, tty, env,"
+                " lineage) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     agent_id,
                     self._free_name(_base_name(folder)),
@@ -158,6 +176,7 @@ class AgentStore:
                     folder,
                     tty,
                     json.dumps(env),
+                    json.dumps(lineage or []),
                 ),
             )
             return self._known(agent_id), False
@@ -166,6 +185,29 @@ class AgentStore:
         """The agent with this ID, if any."""
         with self._lock:
             return self._agent(agent_id)
+
+    def running(self) -> list[Agent]:
+        """Every agent whose session is open, in the order they registered."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id FROM agents WHERE closed_at IS NULL ORDER BY rowid"
+            ).fetchall()
+            return [self._known(row["id"]) for row in rows]
+
+    def rename(self, agent_id: str, name: str) -> Agent:
+        """Call the agent `name`, or `name 2` and so on if another agent has it."""
+        with self._lock, self._db:
+            current = self._known(agent_id)
+            if current.name.casefold() != name.casefold():
+                self._db.execute(
+                    "UPDATE agents SET name = ? WHERE id = ?",
+                    (self._free_name(name), agent_id),
+                )
+            elif current.name != name:  # only the case changed
+                self._db.execute(
+                    "UPDATE agents SET name = ? WHERE id = ?", (name, agent_id)
+                )
+            return self._known(agent_id)
 
     def close_session(self, agent_id: str, now: datetime) -> None:
         """Mark the session closed; its messages wait for it to resume."""
@@ -204,6 +246,7 @@ class AgentStore:
             folder=row["folder"],
             tty=row["tty"],
             env=json.loads(row["env"]),
+            lineage=tuple(json.loads(row["lineage"])),
         )
 
     # --- messages ------------------------------------------------------------
