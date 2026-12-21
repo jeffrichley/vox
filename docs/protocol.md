@@ -122,11 +122,20 @@ ID then fails `unknown_agent`. Each operation's arguments have a JSON Schema,
 
 ## Questions
 
-- `vox ask TEXT --agent AGENT [--timeout S]` / `vox_ask {agent, text, timeout}` →
+- `vox ask TEXT --agent AGENT [--timeout S] [--open-mic]` / `vox_ask {agent, text, timeout, open_mic}` →
   `{question_id}` at once. The agent keeps working; the person answers with both agent
   keys (a notification says so) and the answer arrives in the agent's Inbox as an
   `answer` message carrying `question_id`. With `--timeout` (default `[questions]
   timeout_seconds`, 0 = off) an unanswered Question becomes an `expired` message.
+  vox speaks it at once, name first ("Travel asks: ..."), unless speech is muted or
+  off; the notification is shown either way. With `--open-mic` (and `[questions]
+  open_mic` on, the default) the mic opens when the speaking ends and the answer, said
+  aloud, ends after `[questions] answer_silence_seconds` (1.5) of quiet and goes to
+  the agent that asked. If nobody speaks for `[questions] open_mic_silence_seconds`
+  (10, 0 = never) the mic closes and the Question stays pending. A dictation key
+  pressed while a reply or Question plays cuts it off at once (Barge-in; it is not
+  replayed) and starts listening; pressed while the mic listens for an answer it takes
+  the mic. Either way the Question stays pending.
   Schemas: [`ask.json`](../schemas/ask.json), [`ask_args.json`](../schemas/ask_args.json).
 - `vox cancel QUESTION` / `vox_cancel {question}` → `{question_id}`; `unknown_question`
   if it is not waiting (answered, expired or withdrawn already).

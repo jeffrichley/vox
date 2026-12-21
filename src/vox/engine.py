@@ -70,6 +70,10 @@ class VoiceDetector(Protocol):
         """`audio` with the silence cut out; empty if nobody spoke."""
         ...
 
+    def has_speech(self, audio: bytes) -> bool:
+        """Whether someone speaks in `audio`, a window of about half a second or more."""
+        ...
+
 
 class SpeechToText(Protocol):
     """Turns captured audio into text."""
@@ -239,6 +243,8 @@ class Focus:
     """The tty of the focused pane."""
     pid: int | None = None
     """A process the focus belongs to: the pane's, or the front app's."""
+    folder: str | None = None
+    """The focused pane's working folder, for a terminal that tells no tty."""
 
 
 class TerminalAdapter(Protocol):

@@ -1,5 +1,6 @@
 """The Terminal adapters vox ships, listed in one place, and the generic fallback."""
 
+import sys
 from collections.abc import Callable
 
 from vox.engine import Focus, TerminalAdapter
@@ -27,4 +28,13 @@ class GenericTerminal:
 
 def terminal_adapters(front_pid: Callable[[], int | None]) -> list[TerminalAdapter]:
     """Every Terminal adapter vox ships, specific ones first; adding one is one line here."""
-    return [GenericTerminal(front_pid)]
+    specific: list[TerminalAdapter] = []
+    if sys.platform == "darwin":
+        from vox.mac_terminals import (  # noqa: PLC0415
+            AppleTerminal,
+            GhosttyTerminal,
+            ITermTerminal,
+        )
+
+        specific += [ITermTerminal(), AppleTerminal(), GhosttyTerminal()]
+    return [*specific, GenericTerminal(front_pid)]

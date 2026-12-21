@@ -100,6 +100,11 @@ class DaemonAlreadyRunningError(Exception):
 
 T = TypeVar("T")
 
+LISTEN_POLL_SECONDS = 0.05
+LISTEN_WINDOW = 0.5
+"""Seconds of the newest audio the voice detector judges at a time."""
+LISTEN_WINDOW_BYTES = int(LISTEN_WINDOW * SAMPLE_RATE) * 2
+
 Handler = Callable[["Daemon", Any], Awaitable[Reply]]
 
 
@@ -185,6 +190,8 @@ class Daemon:
         self.last_text = ""
         """The text of the last Dictation."""
         self._mic_open = False
+        self._listening: str | None = None
+        """The ID of the open-mic Question whose answer the mic is listening for."""
         self.agents = AgentStore((home or endpoint.path.parent) / "agents.sqlite3")
         """Registered agents and their Inboxes."""
         self.mute = MuteState(home or endpoint.path.parent)
@@ -200,6 +207,7 @@ class Daemon:
             focused=self._focused_agent,
             on_start=self._started_speaking,
             on_end=self._stopped_speaking,
+            listen=self._listen_for_answer,
         )
         """Speaks what agents say, one reply at a time."""
         self._waiters: dict[str, set[asyncio.Event]] = {}
@@ -223,9 +231,15 @@ class Daemon:
         )
 
     def begin_dictation(self) -> str:
-        """Start a Dictation: mic kept, indicator shown, start sound played."""
+        """Start a Dictation: mic kept, indicator shown, start sound played.
+
+        A key press is Barge-in: it silences a Voice reply at once and takes the mic
+        from an open-mic Question, which stays pending.
+        """
         if self.dictation_id:
             raise ProtocolError(ErrorKind.MIC_BUSY)
+        self.speaker.cut()  # first: silence is the only thing the person waits on
+        self._listening = None
         self.open_mic()
         self.dictation_id = uuid4().hex[:8]
         self.engine.audio_in.start()
@@ -346,6 +360,84 @@ class Daemon:
 
     def _stopped_speaking(self, utterance: Utterance) -> None:
         self.note_spoke(utterance.agent_id, utterance.kind)
+
+    async def _listen_for_answer(self, spoken: Utterance) -> None:
+        """Hear the answer to the open-mic Question just spoken, then deliver it.
+
+        Ends with the answer after `answer_silence_seconds` of quiet; closes with the
+        Question still pending when nobody speaks for `open_mic_silence_seconds` (0:
+        never) or a dictation key takes the mic.
+        """
+        question = next(
+            (q for q in self.agents.pending_questions() if q.id == spoken.question_id),
+            None,
+        )
+        if question is None or self.dictation_id:
+            return
+        try:
+            self.open_mic()
+        except ProtocolError as error:
+            self.engine.display.notice(error.message)
+            return
+        engine = self.engine
+        self._listening = question.id
+        engine.audio_in.start()
+        engine.display.indicator(True)
+        engine.display.play(Cue.START)
+        try:
+            audio = await self._hear_answer(question.id)
+        finally:
+            if self._listening == question.id:  # ended here, not taken by a key
+                self._listening = None
+                engine.audio_in.stop()
+                engine.display.indicator(False)
+        if audio is None:
+            return  # nobody spoke, or a key took the mic: the Question stays pending
+        text = await self._transcribe(audio)
+        if not text:
+            engine.display.notice("vox heard nothing; the Question is still open")
+            return
+        await self.answer_question(question, text)
+
+    async def _hear_answer(self, question_id: str) -> bytes | None:
+        """What the mic hears until the answer ends; None if it never came."""
+        engine, loop = self.engine, asyncio.get_running_loop()
+        audio = bytearray()
+        began = last_speech = loop.time()
+        heard = False
+        while self._listening == question_id:
+            await asyncio.sleep(LISTEN_POLL_SECONDS)
+            settings = self.settings.current.questions
+            audio += engine.audio_in.read()
+            tail = bytes(audio[-LISTEN_WINDOW_BYTES:])
+            speaking = bool(tail) and await asyncio.to_thread(
+                engine.voice_detector.has_speech, tail
+            )
+            if self._listening != question_id:
+                return None
+            now = loop.time()
+            if speaking:
+                heard, last_speech = True, now
+            elif heard:
+                # The window still holds the last half second of speech.
+                if now - last_speech >= max(
+                    0.0, settings.answer_silence_seconds - LISTEN_WINDOW
+                ):
+                    return bytes(audio)
+            elif settings.open_mic_silence_seconds and (
+                now - began >= settings.open_mic_silence_seconds
+            ):
+                engine.display.notice("Nobody answered; the Question is still open")
+                return None
+        return None
+
+    async def _transcribe(self, audio: bytes) -> str:
+        """The cleaned text spoken in `audio`; empty if nobody spoke."""
+        speech = await asyncio.to_thread(self.engine.voice_detector.speech_only, audio)
+        if not speech:
+            return ""
+        text = await asyncio.to_thread(self.engine.speech_to_text.transcribe, speech)
+        return self.clean(text)
 
     def _asking(self) -> dict[str, str]:
         """Each agent with a Question waiting, to the text of its oldest."""
@@ -1050,9 +1142,25 @@ async def ask(daemon: Daemon, args: AskArgs) -> AskReply:
         else args.timeout
     )
     question = daemon.agents.add_question(
-        agent.id, args.text, daemon.engine.clock.now(), timeout
+        agent.id,
+        args.text,
+        daemon.engine.clock.now(),
+        timeout,
+        open_mic=args.open_mic and daemon.settings.current.questions.open_mic,
     )
-    daemon.notify_question(question)
+    daemon.notify_question(question)  # shown even while muted: the agent needs you
+    speaking = daemon.settings.current.speaking
+    if not daemon.mute.muted and speaking.enabled:
+        daemon.speaker.enqueue(
+            Utterance(
+                uuid4().hex[:8],
+                agent.id,
+                f"{agent.name} asks: {args.text}",
+                kind="question",
+                question_id=question.id,
+                open_mic=question.open_mic,
+            )
+        )
     return AskReply(question_id=question.id)
 
 
