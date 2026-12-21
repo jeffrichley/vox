@@ -45,8 +45,9 @@ class _Section(BaseModel):
 class Keys(_Section):
     """Hotkeys."""
 
-    push_to_talk: str = setting("right_option")
-    dictate_and_send: str = setting("right_option+return")
+    paste: str = setting("right_command")
+    paste_and_enter: str = setting("right_option")
+    agent: str = setting("right_command+right_option")
     toggle: str = setting("right_option+space")
     number_keys: bool = setting(True)
 
@@ -108,7 +109,7 @@ class Adapters(_Section):
 class Engine(_Section):
     """The speech engine."""
 
-    speech_model: str = setting("small.en", restart_only=True)
+    speech_model: str = setting("parakeet-v3-int8", restart_only=True)
     word_list: bool = setting(True)
     word_list_path: str = setting("")  # empty: beside the settings file
     filler_cleanup: bool = setting(True)
