@@ -20,8 +20,17 @@ from pathlib import Path
 from typing import Any, Literal
 
 import tomlkit
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from tomlkit.exceptions import TOMLKitError
+
+from vox.hotkeys import ChordError, parse_chord
 
 logger = logging.getLogger("vox.settings")
 
@@ -48,8 +57,17 @@ class Keys(_Section):
     paste: str = setting("right_command")
     paste_and_enter: str = setting("right_option")
     agent: str = setting("right_command+right_option")
-    toggle: str = setting("right_option+space")
+    toggle: str = setting("right_control")
     number_keys: bool = setting(True)
+
+    @field_validator("paste", "paste_and_enter", "agent", "toggle")
+    @classmethod
+    def _is_a_chord(cls, value: str) -> str:
+        try:
+            parse_chord(value)
+        except ChordError as error:
+            raise ValueError(str(error)) from error
+        return value
 
 
 class Routing(_Section):

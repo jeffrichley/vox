@@ -20,7 +20,21 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from vox.connection import AlreadyListeningError, Endpoint
-from vox.engine import Engine, MicPermissionError
+from vox.engine import (
+    AccessibilityPermissionError,
+    Cue,
+    Engine,
+    MicPermissionError,
+)
+from vox.hotkeys import (
+    Action,
+    Begin,
+    Cancel,
+    Finish,
+    HotkeyMachine,
+    Mode,
+    parse_chord,
+)
 from vox.protocol import (
     ConfigGetReply,
     ConfigListReply,
@@ -35,7 +49,7 @@ from vox.protocol import (
     StopReply,
     TextReply,
 )
-from vox.settings import SettingsError, SettingsStore, default_path
+from vox.settings import ChangeEvent, SettingsError, SettingsStore, default_path
 
 
 class DaemonAlreadyRunningError(Exception):
@@ -95,6 +109,107 @@ class Daemon:
         self.last_text = ""
         """The text of the last Dictation."""
         self._mic_open = False
+        self._keys = self._key_machine()
+        self._key_queue: asyncio.Queue[tuple[str, bool]] | None = None
+
+    def _key_machine(self) -> HotkeyMachine:
+        keys = self.settings.current.keys
+        return HotkeyMachine(
+            paste=parse_chord(keys.paste),
+            paste_and_enter=parse_chord(keys.paste_and_enter),
+            agent=parse_chord(keys.agent),
+            toggle=parse_chord(keys.toggle),
+        )
+
+    def begin_dictation(self) -> str:
+        """Start a Dictation: mic kept, indicator shown, start sound played."""
+        if self.dictation_id:
+            raise ProtocolError(ErrorKind.MIC_BUSY)
+        self.open_mic()
+        self.dictation_id = uuid4().hex[:8]
+        self.engine.audio_in.start()
+        self.engine.display.indicator(True)
+        self.engine.display.play(Cue.START)
+        return self.dictation_id
+
+    def cancel_dictation(self) -> None:
+        """Drop the running Dictation and what it heard."""
+        self.dictation_id = None
+        self.engine.audio_in.stop()
+        self.engine.display.indicator(False)
+        while self.engine.audio_in.read():
+            pass
+
+    async def end_dictation(self) -> tuple[str, str]:
+        """End the running Dictation: its ID and what was said."""
+        dictation_id = self.dictation_id
+        if dictation_id is None:
+            raise ProtocolError(ErrorKind.INVALID_REQUEST, "No Dictation is running.")
+        engine = self.engine
+        engine.audio_in.stop()
+        self.dictation_id = None
+        engine.display.indicator(False)  # the mic is no longer listening
+        chunks = []
+        while chunk := engine.audio_in.read():
+            chunks.append(chunk)
+        audio = await asyncio.to_thread(
+            engine.voice_detector.speech_only, b"".join(chunks)
+        )
+        text = (
+            await asyncio.to_thread(engine.speech_to_text.transcribe, audio)
+            if audio
+            else ""
+        )
+        self.last_text = text
+        return dictation_id, text
+
+    # --- hotkeys -------------------------------------------------------------
+
+    def _on_key(self, key: str, down: bool) -> None:
+        """Called by the Engine's hotkeys, from any thread."""
+        if self._loop and self._key_queue is not None:
+            self._loop.call_soon_threadsafe(self._key_queue.put_nowait, (key, down))
+
+    def _start_hotkeys(self) -> None:
+        try:
+            self.engine.hotkeys.listen(self._on_key)
+        except AccessibilityPermissionError:
+            message = ProtocolError(ErrorKind.ACCESSIBILITY_PERMISSION_NEEDED).message
+            self.engine.display.notice(message, seconds=10)
+            self.engine.display.notify("vox", message)
+
+    def _keys_changed(self, event: ChangeEvent) -> None:
+        if event.key.startswith("keys."):
+            self._keys = self._key_machine()
+
+    async def _run_keys(self, queue: "asyncio.Queue[tuple[str, bool]]") -> None:
+        """Act on key events one at a time, in the order they came."""
+        while True:
+            key, down = await queue.get()
+            for action in self._keys.feed(key, down):
+                try:
+                    await self._act(action)
+                except ProtocolError as error:
+                    self._keys.aborted()
+                    self.engine.display.notice(error.message)
+                except Exception as error:
+                    self.engine.display.notice(f"vox: {error}")
+
+    async def _act(self, action: Action) -> None:
+        match action:
+            case Begin():
+                self.begin_dictation()
+            case Cancel():
+                self.cancel_dictation()
+            case Finish(mode=Mode.AGENT):
+                self.cancel_dictation()  # agent Dictations arrive with the Inbox
+            case Finish(mode=mode):
+                _, text = await self.end_dictation()
+                if not text:
+                    self.engine.display.notice("vox heard nothing")
+                    return
+                enter = mode is Mode.PASTE_AND_ENTER
+                await asyncio.to_thread(self.engine.paste.paste, text, enter=enter)
 
     def open_mic(self) -> None:
         """Open the mic if it is not open; raises ProtocolError without permission."""
@@ -116,17 +231,25 @@ class Daemon:
         self._stop = asyncio.Event()
         self.started_at = self.engine.clock.now()
         watcher = asyncio.create_task(self._watch_settings())
+        self._key_queue = asyncio.Queue()
+        keys_task = asyncio.create_task(self._run_keys(self._key_queue))
+        unsubscribe = self.settings.subscribe(self._keys_changed)
         try:
             await asyncio.to_thread(self.engine.voice_detector.prepare)
             await asyncio.to_thread(self.engine.speech_to_text.prepare)
             # A Dictation retries, so granting the permission later works.
             with contextlib.suppress(ProtocolError):
                 self.open_mic()
+            self._start_hotkeys()
             if on_ready:
                 on_ready()
             await self._stop.wait()
         finally:
+            unsubscribe()
+            self.engine.hotkeys.stop()
             watcher.cancel()
+            keys_task.cancel()
+            self.engine.display.close()
             server.close()
             await server.wait_closed()
             self.endpoint.cleanup()
@@ -257,33 +380,13 @@ async def config_set(daemon: Daemon, args: dict[str, Any]) -> ConfigSetReply:
 @operation("start", reply=StartReply)
 async def start(daemon: Daemon, args: dict[str, Any]) -> StartReply:  # noqa: ARG001
     """Begin a hand Dictation."""
-    if daemon.dictation_id:
-        raise ProtocolError(ErrorKind.MIC_BUSY)
-    daemon.open_mic()
-    daemon.dictation_id = uuid4().hex[:8]
-    daemon.engine.audio_in.start()
-    return StartReply(dictation_id=daemon.dictation_id)
+    return StartReply(dictation_id=daemon.begin_dictation())
 
 
 @operation("stop", reply=StopReply)
 async def stop(daemon: Daemon, args: dict[str, Any]) -> StopReply:  # noqa: ARG001
     """End the hand Dictation and return what was said."""
-    dictation_id = daemon.dictation_id
-    if dictation_id is None:
-        raise ProtocolError(ErrorKind.INVALID_REQUEST, "No Dictation is running.")
-    engine = daemon.engine
-    engine.audio_in.stop()
-    daemon.dictation_id = None
-    chunks = []
-    while chunk := engine.audio_in.read():
-        chunks.append(chunk)
-    audio = await asyncio.to_thread(engine.voice_detector.speech_only, b"".join(chunks))
-    text = (
-        await asyncio.to_thread(engine.speech_to_text.transcribe, audio)
-        if audio
-        else ""
-    )
-    daemon.last_text = text
+    dictation_id, text = await daemon.end_dictation()
     return StopReply(dictation_id=dictation_id, text=text)
 
 

@@ -5,8 +5,11 @@ Mac versions arrive in later tickets. The methods here are the smallest that let
 Daemon be built around them; tickets that need more extend the Protocol and its fake.
 """
 
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Protocol
 
 
@@ -89,8 +92,76 @@ class SpeechOut(Protocol):
 class Paste(Protocol):
     """Types text where the cursor is."""
 
-    def paste(self, text: str) -> None:
-        """Paste `text` at the cursor."""
+    def paste(self, text: str, *, enter: bool = False) -> None:
+        """Paste `text` at the cursor, then press Return if `enter`."""
+        ...
+
+
+class AccessibilityPermissionError(Exception):
+    """The hotkeys could not listen because vox may not watch the keyboard."""
+
+
+KeyEvent = Callable[[str, bool], None]
+"""Called with a key's name (see `vox.hotkeys.KNOWN_KEYS`) and whether it went down."""
+
+
+class Hotkeys(Protocol):
+    """The keyboard, watched for the keys Dictation uses; it never blocks or swallows a key."""
+
+    def listen(self, on_key: KeyEvent) -> None:
+        """Report every key going down or up to `on_key` until `stop`.
+
+        `on_key` may be called from any thread and returns at once. Raises
+        AccessibilityPermissionError if vox may not watch the keyboard.
+        """
+        ...
+
+    def stop(self) -> None:
+        """Stop reporting keys."""
+        ...
+
+
+class Cue(StrEnum):
+    """A short sound that tells the person something."""
+
+    START = "start"
+    """The mic just went live."""
+
+
+NOTICE_SECONDS = 2.5
+"""How long an on-screen notice stays by default."""
+
+
+class Display(Protocol):
+    """Everything vox shows or sounds outside a terminal; v1 has no app, so it is here.
+
+    One interface for every ticket that needs the screen: the mic indicator, the
+    target label, a transient notice and a system notification. All methods return at
+    once and are safe to call from any thread.
+    """
+
+    def indicator(self, live: bool) -> None:
+        """Show (or hide) the recording indicator; shown whenever the mic is live."""
+        ...
+
+    def label(self, text: str | None, detail: str | None = None) -> None:
+        """Show who the next Dictation goes to, with an optional `detail` line; None clears."""
+        ...
+
+    def notice(self, text: str, seconds: float = NOTICE_SECONDS) -> None:
+        """Show `text` on screen for `seconds`."""
+        ...
+
+    def notify(self, title: str, text: str) -> None:
+        """Post a system notification that stays in the notification list."""
+        ...
+
+    def play(self, cue: Cue) -> None:
+        """Play the sound for `cue`."""
+        ...
+
+    def close(self) -> None:
+        """Take everything down."""
         ...
 
 
@@ -122,6 +193,38 @@ class SystemClock:
         return datetime.now(UTC)  # noqa: TID251 - this is the injected clock itself
 
 
+class NoHotkeys:
+    """Hotkeys on an OS vox has no keyboard watcher for yet: listens to nothing."""
+
+    def listen(self, on_key: KeyEvent) -> None:
+        """Listen to nothing."""
+
+    def stop(self) -> None:
+        """Nothing to stop."""
+
+
+class NoDisplay:
+    """A display on an OS vox has no screen output for yet: shows nothing."""
+
+    def indicator(self, live: bool) -> None:
+        """Show nothing."""
+
+    def label(self, text: str | None, detail: str | None = None) -> None:
+        """Show nothing."""
+
+    def notice(self, text: str, seconds: float = NOTICE_SECONDS) -> None:
+        """Show nothing."""
+
+    def notify(self, title: str, text: str) -> None:
+        """Show nothing."""
+
+    def play(self, cue: Cue) -> None:
+        """Play nothing."""
+
+    def close(self) -> None:
+        """Nothing to take down."""
+
+
 class _Unbuilt:
     """Stand-in for a part whose real implementation has not been built yet."""
 
@@ -139,6 +242,8 @@ class Engine:
     speech_to_text: SpeechToText
     speech_out: SpeechOut
     paste: Paste
+    hotkeys: Hotkeys
+    display: Display
     harnesses: list[HarnessAdapter] = field(default_factory=list)
     terminals: list[TerminalAdapter] = field(default_factory=list)
 
@@ -152,11 +257,22 @@ class Engine:
 
         unbuilt = _Unbuilt()
         models = vox_home() / "models"
+        hotkeys: Hotkeys = NoHotkeys()
+        display: Display = NoDisplay()
+        paste: Paste = unbuilt  # type: ignore[assignment]  # nothing to paste with off the Mac
+        if sys.platform == "darwin":
+            from vox.mac import MacClipboard, MacDisplay, MacHotkeys, MacKeystrokes  # noqa: PLC0415
+            from vox.paste import ClipboardPaste  # noqa: PLC0415
+
+            hotkeys, display = MacHotkeys(), MacDisplay()
+            paste = ClipboardPaste(MacClipboard(), MacKeystrokes())
         return cls(
             clock=SystemClock(),
             audio_in=SoundDeviceAudioIn(),
             voice_detector=SherpaVoiceDetector(models),
             speech_to_text=SherpaSpeechToText(models),
             speech_out=unbuilt,  # type: ignore[arg-type]  # placeholder until built
-            paste=unbuilt,  # type: ignore[arg-type]  # placeholder until built
+            paste=paste,
+            hotkeys=hotkeys,
+            display=display,
         )

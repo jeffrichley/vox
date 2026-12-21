@@ -99,3 +99,18 @@ One request line, one reply line, newline-delimited JSON; the Daemon listens onl
 this machine (a Unix socket in `$VOX_HOME`, default `~/.vox`, mode 0600; TCP on
 127.0.0.1 on Windows). Request: `{"protocol": 1, "op": "status", "args": {}}`.
 Only one Daemon runs per person: a second `vox daemon` refuses to start.
+
+## Dictating with hotkeys
+
+The Daemon watches the keyboard (Mac: Accessibility permission) and uses the `[keys]`
+settings. Hold `keys.paste` (Right Command) to dictate and paste at the cursor on
+release; hold `keys.paste_and_enter` (Right Option) to paste and press Return; tap
+`keys.toggle` (Right Control) to start a Dictation and tap it again to stop and paste.
+Any other key pressed during a held Dictation cancels it. The previous clipboard is put
+back about 0.4 s after the paste, unless something new was copied meanwhile. While the
+mic is live (hotkey or `vox start`) an on-screen indicator shows and a start sound plays.
+`keys.*` changes apply at once; a value naming no keys or an unknown one (the keys are
+the modifiers, `space` and `f1`..`f12`) is refused `invalid_setting`.
+
+Without Accessibility the Daemon still runs: it shows a notice saying how to grant it
+and the hotkeys stay off. That is the `accessibility_permission_needed` error kind.
