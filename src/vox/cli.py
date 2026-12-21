@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tomllib
 from importlib.metadata import version
 from pathlib import Path
@@ -15,6 +16,7 @@ import typer
 from rich.console import Console
 
 from vox import client, logs, report, updates
+from vox.adapters import codex
 from vox.connection import Endpoint, vox_home
 from vox.daemon import Daemon, DaemonAlreadyRunningError
 from vox.engine import Engine, SystemClock
@@ -27,6 +29,8 @@ config_app = typer.Typer(help="Read and change settings through the Daemon.")
 app.add_typer(config_app, name="config")
 agent_app = typer.Typer(help="Register agent sessions with the Daemon.")
 app.add_typer(agent_app, name="agent")
+install_app = typer.Typer(help="Set up a harness to work with vox.")
+app.add_typer(install_app, name="install")
 console = Console()
 err_console = Console(stderr=True)
 
@@ -231,6 +235,48 @@ def inbox(
         return
     for message in reply["messages"]:
         console.print(f"[{message['kind']}] {message['text']}", markup=False)
+
+
+@install_app.command(name="codex")
+def install_codex() -> None:
+    """Install the hooks that register Codex sessions with vox."""
+    path = codex.install_hooks(codex.codex_home(), codex.vox_program())
+    console.print(f"Installed vox hooks in {path}", markup=False, soft_wrap=True)
+    console.print(
+        "Open `/hooks` in Codex once to trust them. A message spoken to a Codex "
+        "session that is working waits for its turn to end.",
+        markup=False,
+        soft_wrap=True,
+    )
+
+
+@app.command(name="codex-hook", hidden=True)
+def codex_hook(event: str) -> None:
+    """Run by Codex's hooks (`session-start`, `session-end`); never fails Codex."""
+    with contextlib.suppress(Exception):  # a hook must not break the Codex session
+        _run_codex_hook(event)
+
+
+def _run_codex_hook(event: str) -> None:
+    payload = json.loads(sys.stdin.read() or "{}")
+    session = payload.get("session_id") or os.environ.get("CODEX_THREAD_ID")
+    if not session:
+        return
+    try:
+        reply = client.call(
+            "register",
+            {
+                "session": session,
+                "harness": codex.HARNESS,
+                "folder": payload.get("cwd") or os.getcwd(),
+                "tty": codex.session_tty(os.getppid()),
+                "env": codex.terminal_env(dict(os.environ)),
+            },
+        )
+        if event == "session-end":
+            client.call("unregister", {"agent": reply["agent_id"]})
+    except ProtocolError:
+        return  # no Daemon, or agents are not allowed: Codex runs on without vox
 
 
 def _show(value: object) -> str:
