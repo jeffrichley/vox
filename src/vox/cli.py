@@ -16,7 +16,7 @@ import typer
 from rich.console import Console
 
 from vox import client, logs, report, updates
-from vox.adapters import copilot, cursor
+from vox.adapters import claude_code, codex, copilot, cursor
 from vox.connection import Endpoint, vox_home
 from vox.daemon import Daemon, DaemonAlreadyRunningError
 from vox.engine import Engine, SystemClock
@@ -31,8 +31,8 @@ agent_app = typer.Typer(help="Register agent sessions with the Daemon.")
 app.add_typer(agent_app, name="agent")
 install_app = typer.Typer(help="Install vox into an agent harness.")
 app.add_typer(install_app, name="install")
-hook_app = typer.Typer(help="Hooks a harness runs; `vox install` wires them in.")
-app.add_typer(hook_app, name="hook", hidden=True)
+hook_app = typer.Typer(help="The hooks a harness runs; not for typing.", hidden=True)
+app.add_typer(hook_app, name="hook")
 console = Console()
 err_console = Console(stderr=True)
 
@@ -261,6 +261,27 @@ def inbox(
         console.print(f"[{message['kind']}] {message['text']}", markup=False)
 
 
+@install_app.command(name="claude-code")
+def install_claude_code() -> None:
+    """Install the vox plugin into Claude Code: sessions register and hear you."""
+    root = vox_home() / "claude-code-plugin"
+    try:
+        claude_code.install(
+            root, vox=claude_code.vox_executable(), version=version("vox-core")
+        )
+    except claude_code.InstallError as error:
+        err_console.print(str(error), soft_wrap=True)
+        raise typer.Exit(code=1) from error
+    console.print("Installed the vox plugin; new Claude Code sessions pick it up.")
+
+
+@hook_app.command(name="claude-code")
+def hook_claude_code(step: str) -> None:
+    """Run one Claude Code hook step (`start` or `wait`); the event JSON is on stdin."""
+    code = claude_code.run_hook(step, sys.stdin, sys.stderr, sys.stdout)
+    raise typer.Exit(code=code)
+
+
 @app.command()
 def ask(
     text: Annotated[str, typer.Argument(help="The Question, one or two sentences.")],
@@ -283,6 +304,48 @@ def cancel(question: str, *, as_json: JsonFlag = False) -> None:
     reply = request("cancel", as_json, {"question": question})
     if as_json:
         typer.echo(json.dumps(reply))
+
+
+@install_app.command(name="codex")
+def install_codex() -> None:
+    """Install the hooks that register Codex sessions with vox."""
+    path = codex.install_hooks(codex.codex_home(), codex.vox_program())
+    console.print(f"Installed vox hooks in {path}", markup=False, soft_wrap=True)
+    console.print(
+        "Open `/hooks` in Codex once to trust them. A message spoken to a Codex "
+        "session that is working waits for its turn to end.",
+        markup=False,
+        soft_wrap=True,
+    )
+
+
+@app.command(name="codex-hook", hidden=True)
+def codex_hook(event: str) -> None:
+    """Run by Codex's hooks (`session-start`, `session-end`); never fails Codex."""
+    with contextlib.suppress(Exception):  # a hook must not break the Codex session
+        _run_codex_hook(event)
+
+
+def _run_codex_hook(event: str) -> None:
+    payload = json.loads(sys.stdin.read() or "{}")
+    session = payload.get("session_id") or os.environ.get("CODEX_THREAD_ID")
+    if not session:
+        return
+    try:
+        reply = client.call(
+            "register",
+            {
+                "session": session,
+                "harness": codex.HARNESS,
+                "folder": payload.get("cwd") or os.getcwd(),
+                "tty": codex.session_tty(os.getppid()),
+                "env": codex.terminal_env(dict(os.environ)),
+            },
+        )
+        if event == "session-end":
+            client.call("unregister", {"agent": reply["agent_id"]})
+    except ProtocolError:
+        return  # no Daemon, or agents are not allowed: Codex runs on without vox
 
 
 def _show(value: object) -> str:
