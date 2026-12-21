@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -71,3 +72,18 @@ def test_it_never_starts_the_daemon(vox_home: Path) -> None:
 
 def test_vox_mcp_is_a_command(cli: CliRunner) -> None:
     assert "mcp" in cli.invoke(app, ["--help"]).output
+
+
+def tool_schema(name: str) -> dict[str, Any]:
+    async def run() -> dict[str, Any]:
+        async with Client(build_server()) as client:
+            tools = (await client.list_tools()).tools
+            return next(t for t in tools if t.name == name).input_schema
+
+    return anyio.run(run)
+
+
+def test_a_tool_with_arguments_offers_their_schema() -> None:
+    schema = tool_schema("vox_inbox")
+    assert {"agent", "wait", "timeout", "all"} <= set(schema["properties"])
+    assert schema["required"] == ["agent"]
