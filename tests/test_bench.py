@@ -40,12 +40,15 @@ def make_set(folder: Path, **clips: float) -> Path:
     return folder
 
 
-def result(short_p50: float = 100, long_p90: float = 500) -> dict:
+def result(
+    short_p50: float = 100, long_p90: float = 500, barge_in_p90: float = 30
+) -> dict:
     return {
+        "barge_in": {"n": 3, "p50": 20, "p90": barge_in_p90},
         "buckets": {
             SHORT: {"n": 3, "p50": short_p50, "p90": 200},
             LONG: {"n": 3, "p50": 400, "p90": long_p90},
-        }
+        },
     }
 
 
@@ -103,6 +106,17 @@ def test_the_absolute_bars_are_the_specs() -> None:
     assert len(misses(result(151, 601))) == 2
 
 
+def test_barge_in_must_be_cut_within_fifty_milliseconds_at_p90() -> None:
+    assert not misses(result(barge_in_p90=50))
+    assert misses(result(barge_in_p90=51))
+
+
+def test_an_unmeasured_barge_in_misses_its_bar() -> None:
+    unmeasured = result()
+    del unmeasured["barge_in"]
+    assert misses(unmeasured)
+
+
 def test_a_bucket_with_no_clips_misses_its_bar() -> None:
     assert misses({"buckets": {}})
 
@@ -138,6 +152,7 @@ def test_a_replay_runs_the_whole_daemon_path_and_times_to_the_paste(
     assert stt.prepared == 1
     assert out["startup_ms"] > 0
     assert out["buckets"][SHORT]["n"] == 2
+    assert out["barge_in"]["n"] == 8  # the key press cut a playing reply every time
     assert out["buckets"][LONG]["n"] == 2
     assert out["clips"]["a.wav"]["word_error_rate"] == 0
     assert len(stt.heard[-1]) == 21 * 16_000 * 2

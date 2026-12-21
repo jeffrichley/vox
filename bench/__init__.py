@@ -29,6 +29,9 @@ BARS: dict[str, dict[str, float]] = {
 }
 """The spec's absolute bars in milliseconds, for the M5 Max at release."""
 
+BARGE_IN_BAR_MS = 50.0
+"""Barge-in, a dictation key going down to the Voice reply being cut: p90 at most this."""
+
 
 @dataclass(frozen=True)
 class Clip:
@@ -120,7 +123,7 @@ def compare(base: dict[str, Any], head: dict[str, Any], max_slower: float) -> li
 
 
 def misses(result: dict[str, Any]) -> list[str]:
-    """The spec's absolute bars (`BARS`) that `result` misses."""
+    """The spec's absolute bars (`BARS`, `BARGE_IN_BAR_MS`) that `result` misses."""
     problems = []
     for bucket, bars in BARS.items():
         got = result["buckets"].get(bucket)
@@ -131,5 +134,12 @@ def misses(result: dict[str, Any]) -> list[str]:
             f"{bucket}: {stat} {got[stat]:g} ms over the {limit:g} ms bar"
             for stat, limit in bars.items()
             if got[stat] > limit
+        )
+    barge_in = result.get("barge_in")
+    if barge_in is None:
+        problems.append("barge_in: not measured")
+    elif barge_in["p90"] > BARGE_IN_BAR_MS:
+        problems.append(
+            f"barge_in: p90 {barge_in['p90']:g} ms over the {BARGE_IN_BAR_MS:g} ms bar"
         )
     return problems

@@ -6,6 +6,7 @@ after a 44-byte WAV header; hanging up early stops the generation. Needs the rea
 program and speakers, so it is tested on the Mac by hand, never in `just check`.
 """
 
+import contextlib
 import http.client
 import logging
 import socket
@@ -60,8 +61,12 @@ class PocketSpeechOut:
         self._request("/tts", {"text": text, "voice_url": voice}, play=True)
 
     def stop(self) -> None:
-        """Cut the reply off at once."""
+        """Cut the reply off at once, without waiting for the chunk being played."""
         self._cut.set()
+        stream = self._stream
+        if stream is not None:
+            with contextlib.suppress(Exception):  # it may be closing on its own
+                stream.abort()  # drops what is buffered: silence now, not in ~85 ms
 
     def close(self) -> None:
         """Stop the program."""
@@ -129,6 +134,7 @@ class PocketSpeechOut:
                     f"The speech program refused: {response.read()[:200]!r}"
                 )
             response.read(WAV_HEADER_BYTES)
+            self._stream = stream
             if stream:
                 stream.start()
             odd = b""
@@ -137,9 +143,11 @@ class PocketSpeechOut:
                 odd = data[len(data) & ~1 :]
                 if stream:
                     stream.write(data[: len(data) & ~1])
-        except OSError as error:
-            raise SpeechError(f"The speech program failed: {error}") from error
+        except (OSError, sounddevice.PortAudioError) as error:
+            if not self._cut.is_set():  # a cut aborts the stream under the write
+                raise SpeechError(f"The speech program failed: {error}") from error
         finally:
+            self._stream = None
             connection.close()  # hanging up early stops the generation
             if stream:
                 if self._cut.is_set():
