@@ -324,6 +324,11 @@ class UnregisterReply(Reply):
 
 MessageKind = Literal["answer", "message", "expired"]
 
+ANSWER_ALOUD = (
+    "(The person is not looking at this session: answer with `vox say`, short and"
+    " spoken, as well as in text.)"
+)
+
 
 class InboxMessage(BaseModel):
     """One message in an agent's Inbox."""
@@ -333,6 +338,13 @@ class InboxMessage(BaseModel):
     question_id: str | None = None
     text: str
     time: datetime
+    reply_aloud: bool = False
+    """The person is not looking at this agent: answer with `vox say`, not only in text."""
+
+    @property
+    def heard(self) -> str:
+        """The text with the instruction to answer aloud, when there is one."""
+        return f"{self.text} {ANSWER_ALOUD}" if self.reply_aloud else self.text
 
 
 class InboxReply(Reply):

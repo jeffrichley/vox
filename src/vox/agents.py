@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS messages (
     question_id TEXT,
     text TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    delivered_at INTEGER
+    delivered_at INTEGER,
+    reply_aloud INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS messages_by_agent ON messages (agent_id, seq);
 CREATE TABLE IF NOT EXISTS questions (
@@ -115,6 +116,15 @@ class AgentStore:
                 if "lineage" not in columns:  # a file from before routing
                     self._connection.execute(
                         "ALTER TABLE agents ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'"
+                    )
+                message_columns = {
+                    row["name"]
+                    for row in self._connection.execute("PRAGMA table_info(messages)")
+                }
+                if "reply_aloud" not in message_columns:  # from before speaking order
+                    self._connection.execute(
+                        "ALTER TABLE messages"
+                        " ADD COLUMN reply_aloud INTEGER NOT NULL DEFAULT 0"
                     )
         return self._connection
 
@@ -251,23 +261,38 @@ class AgentStore:
 
     # --- messages ------------------------------------------------------------
 
-    def add_message(
+    def add_message(  # noqa: PLR0913  # one column each, keyword-only flag
         self,
         agent_id: str,
         kind: MessageKind,
         text: str,
         question_id: str | None,
         now: datetime,
+        *,
+        reply_aloud: bool = False,
     ) -> InboxMessage:
         """Put a message in the agent's Inbox."""
         message = InboxMessage(
-            id=uuid4().hex[:8], kind=kind, question_id=question_id, text=text, time=now
+            id=uuid4().hex[:8],
+            kind=kind,
+            question_id=question_id,
+            text=text,
+            time=now,
+            reply_aloud=reply_aloud,
         )
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO messages (id, agent_id, kind, question_id, text,"
-                " created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (message.id, agent_id, kind, question_id, text, _stamp(now)),
+                " created_at, reply_aloud) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    message.id,
+                    agent_id,
+                    kind,
+                    question_id,
+                    text,
+                    _stamp(now),
+                    int(reply_aloud),
+                ),
             )
         return message
 
@@ -285,6 +310,7 @@ class AgentStore:
                 question_id=row["question_id"],
                 text=row["text"],
                 time=_moment(row["created_at"]),
+                reply_aloud=bool(row["reply_aloud"]),
             )
             for row in rows
         ]
