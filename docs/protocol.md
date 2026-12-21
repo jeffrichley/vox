@@ -36,10 +36,14 @@ Daemon, mic, mute and pending Questions. Schema: [`schemas/status.json`](../sche
   "mic": "idle",
   "muted": false,
   "pending_questions": 0,
+  "questions": [],
   "settings_error": null,
   "settings_warnings": []
 }
 ```
+
+`questions` lists each pending Question: `{id, agent_id, agent, text, time,
+expires_at}`, oldest first (`expires_at` is null without a timeout).
 
 `settings_error` is set when the settings file is invalid (the last good settings keep
 running); `settings_warnings` lists keys this Daemon does not know.
@@ -80,6 +84,51 @@ dotted (`speaking.voice`). Schemas: [`config_list.json`](../schemas/config_list.
 
 `vox config edit` opens the file in `$VISUAL`/`$EDITOR`; the Daemon picks up the edit.
 
+## Agents and the Inbox
+
+Agent access is off until the person allows it once, with
+`vox config set daemon.agents_allowed true`; until then every agent call fails
+`agents_not_allowed`. An agent reads only the messages addressed to it.
+
+- `vox agent register [--session S] [--harness H] [--folder F] [--tty T]` /
+  `vox_register {session, harness, folder, tty, env}` →
+  `{agent_id, name, resumed, delivery}`. The same `harness` + `session` gets the same
+  agent ID and Inbox back (`resumed: true`). The Daemon names agents after the folder
+  (`vox`, then `vox 2`); a closed session keeps its name. `delivery` is how the
+  harness's adapter reaches the session (`wakes_idle`, `mid_turn`, `wait_only`), or
+  null when no adapter serves it. Schemas: [`register.json`](../schemas/register.json),
+  [`register_args.json`](../schemas/register_args.json).
+- `vox agent unregister AGENT` / `vox_unregister {agent}` → `{agent_id}`: the session
+  closed; its messages wait for it to resume.
+- `vox inbox --agent AGENT [--wait] [--timeout S] [--all]` /
+  `vox_inbox {agent, wait, timeout, all}` → `{messages: [{id, kind, question_id, text,
+  time}]}`. `kind` is `answer`, `message` or `expired`. Reading marks messages
+  delivered; `--all` re-reads delivered ones. `--wait` holds the call until a message
+  arrives or `--timeout` seconds pass (default `[inbox] waiting_call_seconds`, 55),
+  then returns `[]`; call again. `$VOX_AGENT` stands in for `--agent`.
+  Schemas: [`inbox.json`](../schemas/inbox.json), [`inbox_args.json`](../schemas/inbox_args.json).
+
+Messages and agents survive a Daemon restart and are deleted after
+`[inbox] message_lifetime_days` (7); a session closed that long is forgotten, and its
+ID then fails `unknown_agent`. Each operation's arguments have a JSON Schema,
+`<op>_args.json`, which is also the MCP tool's input schema.
+
+## Questions
+
+- `vox ask TEXT --agent AGENT [--timeout S]` / `vox_ask {agent, text, timeout}` →
+  `{question_id}` at once. The agent keeps working; the person answers with both agent
+  keys (a notification says so) and the answer arrives in the agent's Inbox as an
+  `answer` message carrying `question_id`. With `--timeout` (default `[questions]
+  timeout_seconds`, 0 = off) an unanswered Question becomes an `expired` message.
+  Schemas: [`ask.json`](../schemas/ask.json), [`ask_args.json`](../schemas/ask_args.json).
+- `vox cancel QUESTION` / `vox_cancel {question}` → `{question_id}`; `unknown_question`
+  if it is not waiting (answered, expired or withdrawn already).
+  Schemas: [`cancel.json`](../schemas/cancel.json), [`cancel_args.json`](../schemas/cancel_args.json).
+
+Questions queue in the Daemon (oldest answered first), survive a restart and are
+deleted after `[inbox] message_lifetime_days`. Both agent keys with no Question
+waiting do nothing yet.
+
 ## Errors
 
 Schema: [`schemas/error.json`](../schemas/error.json). Each `message` says how to fix
@@ -88,10 +137,10 @@ the problem; match on `kind`, not on the message.
 | `kind` | Meaning |
 |---|---|
 | `daemon_not_running` | No Daemon answers. Start it with `vox daemon`. Every command fails this way when no Daemon runs. |
-| `agents_not_allowed` | Agents may not do this. |
+| `agents_not_allowed` | The person has not allowed agents (`daemon.agents_allowed`). |
 | `mic_permission_needed` | vox has no microphone permission. |
 | `mic_busy` | The mic is in use (hand dictation only). |
-| `unknown_agent` | No agent has that name. |
+| `unknown_agent` | No agent has that ID (never registered, or forgotten). |
 | `unknown_question` | No pending Question has that ID. |
 | `invalid_request` | The request is malformed or names no such operation. |
 | `unknown_setting` | No setting has that key. |

@@ -5,6 +5,7 @@ the number, removals or changes bump it. Preview until vox 1.0. The JSON Schemas
 `schemas/` are generated from the models here (`just schemas`) and checked in CI.
 """
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -53,7 +54,8 @@ FIX_IT: dict[ErrorKind, str] = {
         "or open the vox app."
     ),
     ErrorKind.AGENTS_NOT_ALLOWED: (
-        "Agents are not allowed to do this. Change it in the vox settings."
+        "Agents may not use vox yet. Allow them once with "
+        "`vox config set daemon.agents_allowed true`."
     ),
     ErrorKind.MIC_PERMISSION_NEEDED: (
         "vox has no microphone permission. Grant it in System Settings, "
@@ -66,7 +68,10 @@ FIX_IT: dict[ErrorKind, str] = {
     ErrorKind.MIC_BUSY: (
         "The microphone is in use by another Dictation. Stop it with `vox stop`."
     ),
-    ErrorKind.UNKNOWN_AGENT: ("No agent has that name. List agents with `vox status`."),
+    ErrorKind.UNKNOWN_AGENT: (
+        "No agent has that ID. Register with `vox agent register`; "
+        "a session closed for over a week is forgotten."
+    ),
     ErrorKind.UNKNOWN_QUESTION: (
         "No pending Question has that ID. It may have been answered or withdrawn."
     ),
@@ -126,6 +131,17 @@ class DaemonInfo(BaseModel):
     pid: int
 
 
+class PendingQuestion(BaseModel):
+    """A Question waiting for its answer."""
+
+    id: str
+    agent_id: str
+    agent: str
+    text: str
+    time: datetime
+    expires_at: datetime | None = None
+
+
 class StatusReply(Reply):
     """The Daemon's state: Daemon, mic, mute and pending Questions."""
 
@@ -134,6 +150,7 @@ class StatusReply(Reply):
     mic: Literal["idle", "recording"]
     muted: bool
     pending_questions: int
+    questions: list[PendingQuestion] = Field(default_factory=list)
     settings_error: str | None = None
     settings_warnings: list[str] = Field(default_factory=list)
     update_available: str | None = None
@@ -188,3 +205,119 @@ class ConfigSetReply(Reply):
     value: SettingValue
     restart_only: bool
     message: str | None = None
+
+
+class _Args(BaseModel):
+    """What an operation's arguments extend: strict, and no unknown names."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class RegisterArgs(_Args):
+    """A session announcing itself; a Harness adapter's hook fills in what it knows."""
+
+    session: str | None = Field(
+        default=None, description="The harness's session ID; the same one resumes."
+    )
+    harness: str | None = Field(
+        default=None, description="The harness's name, if vox has an adapter for it."
+    )
+    folder: str | None = Field(
+        default=None, description="The session's folder; the agent is named after it."
+    )
+    tty: str | None = Field(default=None, description="The tty of the agent's process.")
+    env: dict[str, str] = Field(
+        default_factory=dict, description="The terminal's environment variables."
+    )
+
+
+class UnregisterArgs(_Args):
+    """The session that closed."""
+
+    agent: str = Field(description="The agent ID.")
+
+
+class InboxArgs(_Args):
+    """Which messages to read, and whether to wait for one."""
+
+    agent: str = Field(description="The agent ID from `register`.")
+    wait: bool = Field(default=False, description="Wait for a message to arrive.")
+    timeout: float | None = Field(
+        default=None,
+        ge=0,
+        description="Seconds to wait; default is the `[inbox]` setting (55).",
+    )
+    all: bool = Field(default=False, description="Also re-read delivered messages.")
+
+
+class Delivery(BaseModel):
+    """How a Harness adapter reaches its sessions (its capability flags)."""
+
+    wakes_idle: bool
+    mid_turn: bool
+    wait_only: bool
+
+
+class RegisterReply(Reply):
+    """The agent's ID and name; `delivery` is null when no adapter serves it."""
+
+    agent_id: str
+    name: str
+    resumed: bool
+    delivery: Delivery | None = None
+
+
+class UnregisterReply(Reply):
+    """The session is closed; its messages wait for it to resume."""
+
+    agent_id: str
+
+
+MessageKind = Literal["answer", "message", "expired"]
+
+
+class InboxMessage(BaseModel):
+    """One message in an agent's Inbox."""
+
+    id: str
+    kind: MessageKind
+    question_id: str | None = None
+    text: str
+    time: datetime
+
+
+class InboxReply(Reply):
+    """The messages read, oldest first; empty when a wait timed out."""
+
+    messages: list[InboxMessage]
+
+
+class AskArgs(_Args):
+    """A Question to put to the person."""
+
+    agent: str = Field(description="The agent ID from `register`.")
+    text: str = Field(min_length=1, description="The Question, one or two sentences.")
+    timeout: float | None = Field(
+        default=None,
+        ge=0,
+        description="Seconds until an unanswered Question expires; 0 never; "
+        "default is the `[questions]` setting (off).",
+    )
+
+
+class AskReply(Reply):
+    """The Question is queued; its answer arrives in the agent's Inbox."""
+
+    question_id: str
+
+
+class CancelArgs(_Args):
+    """The Question to withdraw."""
+
+    question: str = Field(description="The question ID from `ask`.")
+
+
+class CancelReply(Reply):
+    """The Question was withdrawn."""
+
+    question_id: str

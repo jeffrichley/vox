@@ -7,21 +7,23 @@ CLI/MCP twins, so a new operation touches nothing in this file's core.
 """
 
 import asyncio
+import concurrent.futures
 import contextlib
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime
 from importlib.metadata import version
 from os import getpid
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from uuid import uuid4
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from vox import logs, updates
+from vox.agents import Agent, AgentStore, Question
 from vox.cleanup import WORD_LIST_FILE, read_word_list
 from vox.cleanup import clean as clean_text
 from vox.connection import AlreadyListeningError, Endpoint
@@ -30,6 +32,7 @@ from vox.engine import (
     AccessibilityPermissionError,
     Cue,
     Engine,
+    HarnessAdapter,
     MicPermissionError,
 )
 from vox.hotkeys import (
@@ -42,18 +45,32 @@ from vox.hotkeys import (
     parse_chord,
 )
 from vox.protocol import (
+    AskArgs,
+    AskReply,
+    CancelArgs,
+    CancelReply,
     ConfigGetReply,
     ConfigListReply,
     ConfigSetReply,
     DaemonInfo,
+    Delivery,
     ErrorKind,
+    InboxArgs,
+    InboxMessage,
+    InboxReply,
+    MessageKind,
+    PendingQuestion,
     ProtocolError,
+    RegisterArgs,
+    RegisterReply,
     Reply,
     Request,
     StartReply,
     StatusReply,
     StopReply,
     TextReply,
+    UnregisterArgs,
+    UnregisterReply,
 )
 from vox.settings import (
     AGENT_PREFIX,
@@ -70,7 +87,9 @@ class DaemonAlreadyRunningError(Exception):
     """A Daemon is already running for this person."""
 
 
-Handler = Callable[["Daemon", dict[str, Any]], Awaitable[Reply]]
+T = TypeVar("T")
+
+Handler = Callable[["Daemon", Any], Awaitable[Reply]]
 
 
 @dataclass(frozen=True)
@@ -80,16 +99,25 @@ class Operation:
     name: str
     handler: Handler
     reply: type[Reply]
+    args: type[BaseModel] | None = None
+    """The arguments' model: validated before the handler runs, which then receives
+    an instance (not a dict), and offered to MCP clients as the tool's input schema."""
 
 
 OPERATIONS: dict[str, Operation] = {}
 
 
-def operation(name: str, reply: type[Reply]) -> Callable[[Handler], Handler]:
-    """Register `handler` as the operation `name`, replying with `reply`."""
+def operation(
+    name: str, reply: type[Reply], args: type[BaseModel] | None = None
+) -> Callable[[Handler], Handler]:
+    """Register `handler` as the operation `name`, replying with `reply`.
+
+    With `args`, the request's arguments are validated against that model and the
+    handler gets the instance; without it the handler gets the raw dict.
+    """
 
     def register(handler: Handler) -> Handler:
-        OPERATIONS[name] = Operation(name=name, handler=handler, reply=reply)
+        OPERATIONS[name] = Operation(name=name, handler=handler, reply=reply, args=args)
         return handler
 
     return register
@@ -104,6 +132,7 @@ class Daemon:
         endpoint: Endpoint,
         settings: SettingsStore | None = None,
         poll_seconds: float = 0.5,
+        home: Path | None = None,
         *,
         fetch_latest: updates.Fetch | None = None,
         log_directory: Path | None = None,
@@ -112,7 +141,8 @@ class Daemon:
 
         `settings` is the live settings other code reads (`daemon.settings.current`)
         and subscribes to; by default the person's file at the OS config path. The
-        file is checked for hand edits every `poll_seconds`.
+        file is checked for hand edits every `poll_seconds`. Agents and their Inboxes
+        are kept in `home` (default: the folder holding the endpoint).
 
         `fetch_latest` asks where the newest vox is, for the daily update check; none
         means the check never goes online. Logs go to `log_directory`, by default the
@@ -135,6 +165,10 @@ class Daemon:
         self.last_text = ""
         """The text of the last Dictation."""
         self._mic_open = False
+        self.agents = AgentStore((home or endpoint.path.parent) / "agents.sqlite3")
+        """Registered agents and their Inboxes."""
+        self._waiters: dict[str, set[asyncio.Event]] = {}
+        self._closing = False
         self.settings.subscribe(self._announce_agent_change)
         self._keys = self._key_machine()
         self._key_queue: asyncio.Queue[tuple[str, bool]] | None = None
@@ -240,7 +274,7 @@ class Daemon:
             case Cancel():
                 self.cancel_dictation()
             case Finish(mode=Mode.AGENT):
-                self.cancel_dictation()  # agent Dictations arrive with the Inbox
+                await self._answer_by_keys()
             case Finish(mode=mode):
                 _, text = await self.end_dictation()
                 if not text:
@@ -248,6 +282,195 @@ class Daemon:
                     return
                 enter = mode is Mode.PASTE_AND_ENTER
                 await asyncio.to_thread(self.engine.paste.paste, text, enter=enter)
+
+    def question_to_answer(self) -> Question | None:
+        """The Question the agent keys answer now: the oldest one waiting.
+
+        The one place that picks; routing by focus or by name (#133) replaces it.
+        """
+        pending = self.agents.pending_questions()
+        return pending[0] if pending else None
+
+    async def _answer_by_keys(self) -> None:
+        question = self.question_to_answer()
+        if question is None:
+            self.cancel_dictation()  # nothing to answer; routing (#133) may use it
+            return
+        _, text = await self.end_dictation()
+        if not text:
+            self.engine.display.notice("vox heard nothing; the Question is still open")
+            return
+        await self.answer_question(question, text)
+
+    async def answer_question(self, question: Question, text: str) -> None:
+        """Deliver `text` to the agent that asked, as the answer."""
+        if self.agents.close_question(question.id, "answered"):
+            await self.post(question.agent_id, "answer", text, question.id)
+            self.show_next_question()
+
+    def show_next_question(self) -> None:
+        """Notify the oldest Question still waiting, if any."""
+        pending = self.agents.pending_questions()
+        if pending:
+            self.notify_question(pending[0])
+
+    def notify_question(self, question: Question) -> None:
+        """Show the Question as a notification saying which keys answer it."""
+        agent = self.agents.get(question.agent_id)
+        name = agent.name if agent else "An agent"
+        keys = self.settings.current.keys.agent.replace("_", " ").replace("+", " + ")
+        self.engine.display.notify(
+            f"{name} asks", f"{question.text}\nAnswer: hold {keys}."
+        )
+
+    async def expire_questions(self) -> None:
+        """Turn every Question past its timeout into an `expired` message."""
+        now = self.engine.clock.now()
+        for question in self.agents.pending_questions():
+            due = question.expires_at is not None and question.expires_at <= now
+            if due and self.agents.close_question(question.id, "expired"):
+                await self.post(
+                    question.agent_id,
+                    "expired",
+                    f"No answer to: {question.text}",
+                    question.id,
+                )
+                self.show_next_question()
+
+    async def _watch_questions(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            await self.expire_questions()
+
+    def pending_question_list(self) -> list[PendingQuestion]:
+        """Waiting Questions with their agents' names, oldest first."""
+        listed = []
+        for question in self.agents.pending_questions():
+            agent = self.agents.get(question.agent_id)
+            listed.append(
+                PendingQuestion(
+                    id=question.id,
+                    agent_id=question.agent_id,
+                    agent=agent.name if agent else "",
+                    text=question.text,
+                    time=question.time,
+                    expires_at=question.expires_at,
+                )
+            )
+        return listed
+
+    def require_agents_allowed(self) -> None:
+        """Refuse an agent's call until the person has allowed agents."""
+        if not self.settings.current.daemon.agents_allowed:
+            raise ProtocolError(ErrorKind.AGENTS_NOT_ALLOWED)
+
+    def forget_expired(self) -> None:
+        """Delete messages and closed sessions older than the `[inbox]` lifetime."""
+        self.agents.purge(
+            self.engine.clock.now(), self.settings.current.inbox.message_lifetime_days
+        )
+
+    def agent_for(self, agent_id: str) -> Agent:
+        """The registered agent `agent_id`, after forgetting what outlived its time."""
+        self.forget_expired()
+        agent = self.agents.get(agent_id)
+        if agent is None:
+            raise ProtocolError(ErrorKind.UNKNOWN_AGENT)
+        return agent
+
+    def adapter_for(self, agent: Agent) -> HarnessAdapter | None:
+        """The switched-on Harness adapter serving `agent`'s harness, if any.
+
+        Matching the harness's name is the one place a name is read; everything the
+        core does with an adapter goes by its flags.
+        """
+        return next(
+            (
+                adapter
+                for adapter in self.engine.harnesses
+                if adapter.name == agent.harness
+                and self.settings.current.adapters.is_enabled(adapter.name)
+            ),
+            None,
+        )
+
+    async def post(
+        self,
+        agent_id: str,
+        kind: MessageKind,
+        text: str,
+        question_id: str | None = None,
+    ) -> InboxMessage:
+        """Put a message in an agent's Inbox and push it if its harness takes pushes.
+
+        A pull-style adapter (`wait_only`) is never pushed to: the session reads the
+        message with the waiting call. A push the harness refuses leaves the message
+        there too.
+        """
+        agent = self.agent_for(agent_id)
+        now = self.engine.clock.now()
+        message = self.agents.add_message(agent_id, kind, text, question_id, now)
+        adapter = self.adapter_for(agent)
+        if adapter and not adapter.wait_only:
+            try:
+                taken = await asyncio.to_thread(adapter.deliver, agent, message)
+            except Exception:  # an adapter's failure must not lose the message
+                logger.exception("adapter %s failed to deliver", adapter.name)
+                taken = False
+            if taken:
+                self.agents.mark_delivered([message.id], now)
+        self._wake(agent_id)
+        return message
+
+    def submit(self, work: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
+        """Run `work` on the Daemon's loop from another thread (a hotkey, a test)."""
+        if self._loop is None:  # pragma: no cover
+            raise RuntimeError("the Daemon is not serving")
+        return asyncio.run_coroutine_threadsafe(work, self._loop)
+
+    async def read_inbox(
+        self, agent_id: str, *, wait: bool, timeout: float | None, include_read: bool
+    ) -> list[InboxMessage]:
+        """The agent's messages, marked delivered; with `wait`, held for one to come.
+
+        Returns `[]` when the wait runs out (default: the `[inbox]` setting) or the
+        Daemon stops. `include_read` returns delivered messages too, without waiting
+        if there are any.
+        """
+        self.agent_for(agent_id)
+        await self.expire_questions()
+        seconds = (
+            self.settings.current.inbox.waiting_call_seconds
+            if timeout is None
+            else timeout
+        )
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + seconds
+        while True:
+            messages = self.agents.messages(agent_id, include_read=include_read)
+            if messages:
+                self.agents.mark_delivered(
+                    [m.id for m in messages], self.engine.clock.now()
+                )
+                return messages
+            remaining = deadline - loop.time()
+            if not wait or remaining <= 0 or self._closing:
+                return []
+            arrived = asyncio.Event()
+            self._waiters.setdefault(agent_id, set()).add(arrived)
+            try:
+                await asyncio.wait_for(arrived.wait(), remaining)
+            except TimeoutError:
+                pass
+            finally:
+                self._waiters[agent_id].discard(arrived)
+
+    def _wake(self, agent_id: str | None = None) -> None:
+        """Wake the waiting calls of one agent, or of all."""
+        targets = [agent_id] if agent_id else list(self._waiters)
+        for target in targets:
+            for event in self._waiters.get(target, ()):
+                event.set()
 
     def _announce_agent_change(self, event: ChangeEvent) -> None:
         """Show the person a setting an agent changed; nothing is spoken."""
@@ -284,6 +507,7 @@ class Daemon:
         try:
             server = await self.endpoint.listen(self._handle)
         except AlreadyListeningError as error:
+            self.agents.close()
             raise DaemonAlreadyRunningError from error
         self._loop = asyncio.get_running_loop()
         self._stop = asyncio.Event()
@@ -300,6 +524,7 @@ class Daemon:
         keys_task = asyncio.create_task(self._run_keys(self._key_queue))
         unsubscribe_keys = self.settings.subscribe(self._keys_changed)
         updater = asyncio.create_task(self._watch_updates())
+        questions_task = asyncio.create_task(self._watch_questions())
         try:
             await asyncio.to_thread(self.engine.voice_detector.prepare)
             await asyncio.to_thread(self.engine.speech_to_text.prepare)
@@ -317,11 +542,13 @@ class Daemon:
             keys_task.cancel()
             self.engine.display.close()
             updater.cancel()
+            questions_task.cancel()
             server.close()
             await server.wait_closed()
             self.endpoint.cleanup()
             if self._mic_open:
                 self.engine.audio_in.close()
+            self.agents.close()
             logger.info("daemon stopped")
             unsubscribe()
             log.close()
@@ -368,7 +595,13 @@ class Daemon:
     def stop(self) -> None:
         """Ask `serve` to return; safe from any thread."""
         if self._loop and self._stop:
-            self._loop.call_soon_threadsafe(self._stop.set)
+            self._loop.call_soon_threadsafe(self._begin_stop)
+
+    def _begin_stop(self) -> None:
+        self._closing = True
+        self._wake()  # waiting calls return empty so the server can close
+        if self._stop:
+            self._stop.set()
 
     async def _handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -409,20 +642,33 @@ class Daemon:
             raise ProtocolError(
                 ErrorKind.INVALID_REQUEST, f"No operation named `{request.op}`."
             )
-        return await spec.handler(self, request.args)
+        if spec.args is None:
+            return await spec.handler(self, request.args)
+        try:
+            parsed = spec.args.model_validate(request.args)
+        except ValidationError as error:
+            first = error.errors()[0]
+            where = ".".join(str(part) for part in first["loc"]) or "arguments"
+            raise ProtocolError(
+                ErrorKind.INVALID_REQUEST, f"`{where}`: {first['msg']}."
+            ) from error
+        return await spec.handler(self, parsed)
 
 
 @operation("status", reply=StatusReply)
 async def status(daemon: Daemon, args: dict[str, Any]) -> StatusReply:  # noqa: ARG001
     """The Daemon's state."""
     daemon.settings.reload_if_changed()
+    await daemon.expire_questions()
+    questions = daemon.pending_question_list()
     uptime = daemon.engine.clock.now() - daemon.started_at
     return StatusReply(
         daemon=DaemonInfo(version=version("vox-core"), pid=getpid()),
         uptime_seconds=int(uptime.total_seconds()),
         mic="recording" if daemon.dictation_id else "idle",
         muted=False,
-        pending_questions=0,
+        pending_questions=len(questions),
+        questions=questions,
         settings_error=daemon.settings.error,
         settings_warnings=daemon.settings.warnings,
         update_available=daemon.update_available,
@@ -510,3 +756,82 @@ async def stop(daemon: Daemon, args: dict[str, Any]) -> StopReply:  # noqa: ARG0
 async def text(daemon: Daemon, args: dict[str, Any]) -> TextReply:  # noqa: ARG001
     """The text of the last Dictation."""
     return TextReply(text=daemon.last_text)
+
+
+@operation("register", reply=RegisterReply, args=RegisterArgs)
+async def register(daemon: Daemon, args: RegisterArgs) -> RegisterReply:
+    """Register this agent session and get its agent ID; the same session gets the same ID back."""
+    daemon.require_agents_allowed()
+    daemon.forget_expired()
+    agent, resumed = daemon.agents.register(
+        harness=args.harness or "",
+        session=args.session,
+        folder=args.folder or "",
+        tty=args.tty,
+        env=args.env,
+    )
+    adapter = daemon.adapter_for(agent)
+    if adapter:
+        await asyncio.to_thread(adapter.register, agent)
+    return RegisterReply(
+        agent_id=agent.id,
+        name=agent.name,
+        resumed=resumed,
+        delivery=Delivery(
+            wakes_idle=adapter.wakes_idle,
+            mid_turn=adapter.mid_turn,
+            wait_only=adapter.wait_only,
+        )
+        if adapter
+        else None,
+    )
+
+
+@operation("unregister", reply=UnregisterReply, args=UnregisterArgs)
+async def unregister(daemon: Daemon, args: UnregisterArgs) -> UnregisterReply:
+    """Tell vox this agent session closed; its messages wait until it resumes."""
+    daemon.require_agents_allowed()
+    agent = daemon.agent_for(args.agent)
+    daemon.agents.close_session(agent.id, daemon.engine.clock.now())
+    adapter = daemon.adapter_for(agent)
+    if adapter:
+        await asyncio.to_thread(adapter.unregister, agent)
+    return UnregisterReply(agent_id=agent.id)
+
+
+@operation("inbox", reply=InboxReply, args=InboxArgs)
+async def inbox(daemon: Daemon, args: InboxArgs) -> InboxReply:
+    """Read the messages spoken to this agent; wait=true holds the call until one arrives or the timeout (default 55 s) passes, returning an empty list, so call again."""
+    daemon.require_agents_allowed()
+    messages = await daemon.read_inbox(
+        args.agent, wait=args.wait, timeout=args.timeout, include_read=args.all
+    )
+    return InboxReply(messages=messages)
+
+
+@operation("ask", reply=AskReply, args=AskArgs)
+async def ask(daemon: Daemon, args: AskArgs) -> AskReply:
+    """Put a Question to the person and keep working; returns its question ID at once. The answer arrives in your Inbox as an `answer` message (or `expired` if you set a timeout)."""
+    daemon.require_agents_allowed()
+    agent = daemon.agent_for(args.agent)
+    timeout = (
+        daemon.settings.current.questions.timeout_seconds
+        if args.timeout is None
+        else args.timeout
+    )
+    question = daemon.agents.add_question(
+        agent.id, args.text, daemon.engine.clock.now(), timeout
+    )
+    daemon.notify_question(question)
+    return AskReply(question_id=question.id)
+
+
+@operation("cancel", reply=CancelReply, args=CancelArgs)
+async def cancel(daemon: Daemon, args: CancelArgs) -> CancelReply:
+    """Withdraw a Question that no longer matters; `unknown_question` if it is not waiting."""
+    daemon.require_agents_allowed()
+    await daemon.expire_questions()
+    if not daemon.agents.close_question(args.question, "cancelled"):
+        raise ProtocolError(ErrorKind.UNKNOWN_QUESTION)
+    daemon.show_next_question()
+    return CancelReply(question_id=args.question)

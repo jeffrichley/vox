@@ -27,7 +27,9 @@ def _tool(spec: Operation) -> types.Tool:
     return types.Tool(
         name=f"{TOOL_PREFIX}{spec.name}",
         description=description,
-        input_schema={"type": "object", "additionalProperties": True},
+        input_schema=spec.args.model_json_schema()
+        if spec.args
+        else {"type": "object", "additionalProperties": True},
     )
 
 

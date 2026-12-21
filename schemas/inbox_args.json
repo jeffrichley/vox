@@ -1,0 +1,42 @@
+{
+  "additionalProperties": false,
+  "description": "Which messages to read, and whether to wait for one.",
+  "properties": {
+    "agent": {
+      "description": "The agent ID from `register`.",
+      "title": "Agent",
+      "type": "string"
+    },
+    "wait": {
+      "default": false,
+      "description": "Wait for a message to arrive.",
+      "title": "Wait",
+      "type": "boolean"
+    },
+    "timeout": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Seconds to wait; default is the `[inbox]` setting (55).",
+      "title": "Timeout"
+    },
+    "all": {
+      "default": false,
+      "description": "Also re-read delivered messages.",
+      "title": "All",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "agent"
+  ],
+  "title": "InboxArgs",
+  "type": "object"
+}

@@ -1,12 +1,15 @@
 """Test doubles and builders shared across test files."""
 
 import asyncio
+import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from vox.agents import Agent
 from vox.connection import Endpoint
 from vox.daemon import Daemon
 from vox.engine import (
@@ -17,6 +20,7 @@ from vox.engine import (
     KeyEvent,
     MicPermissionError,
 )
+from vox.protocol import InboxMessage
 
 
 @dataclass
@@ -172,13 +176,33 @@ class FakeDisplay:
 
 @dataclass
 class FakeHarnessAdapter:
-    """Harness adapter stand-in: records what it was asked to deliver."""
+    """Harness adapter stand-in: records what it was asked to do.
 
-    name: str = "fake-harness"
-    delivered: list[tuple[str, str]] = field(default_factory=list)
+    Set `wait_only` for a pull-style harness (the core never calls `deliver`),
+    `accept` False for a push the harness refuses, `crash` for one that raises.
+    """
 
-    def deliver(self, agent_id: str, text: str) -> None:
-        self.delivered.append((agent_id, text))
+    name: str = "fake_harness"
+    wakes_idle: bool = True
+    mid_turn: bool = False
+    wait_only: bool = False
+    accept: bool = True
+    crash: bool = False
+    registered: list[Agent] = field(default_factory=list)
+    unregistered: list[Agent] = field(default_factory=list)
+    delivered: list[tuple[Agent, InboxMessage]] = field(default_factory=list)
+
+    def register(self, agent: Agent) -> None:
+        self.registered.append(agent)
+
+    def unregister(self, agent: Agent) -> None:
+        self.unregistered.append(agent)
+
+    def deliver(self, agent: Agent, message: InboxMessage) -> bool:
+        self.delivered.append((agent, message))
+        if self.crash:
+            raise RuntimeError("harness is down")
+        return self.accept
 
 
 @dataclass
@@ -245,9 +269,69 @@ class DaemonThread:
         self.daemon.stop()
         self._thread.join(timeout=10)
 
+    def post(
+        self,
+        agent_id: str,
+        text: str,
+        kind: str = "message",
+        question_id: str | None = None,
+    ) -> None:
+        """Put a message in an agent's Inbox, as the routing code will."""
+        self.daemon.submit(
+            self.daemon.post(agent_id, kind, text, question_id=question_id)  # type: ignore[arg-type]  # tests pass a plain str kind
+        ).result(timeout=10)
+
 
 def run_in_thread(fn: Callable[[], None]) -> threading.Thread:
     """Start `fn` on a daemon thread and return it."""
     thread = threading.Thread(target=fn, daemon=True)
     thread.start()
     return thread
+
+
+@dataclass
+class OpenCodeRequest:
+    """One request the fake OpenCode server received."""
+
+    path: str
+    body: dict[str, object]
+    authorization: str | None
+
+
+class FakeOpenCodeServer:
+    """A local HTTP server speaking OpenCode v2's session route, recording what arrives.
+
+    `status` is what it answers; use it as a context manager and read `.url`.
+    """
+
+    def __init__(self, status: int = 200) -> None:
+        self.status = status
+        self.requests: list[OpenCodeRequest] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                size = int(self.headers.get("Content-Length", 0))
+                outer.requests.append(
+                    OpenCodeRequest(
+                        self.path,
+                        json.loads(self.rfile.read(size)),
+                        self.headers.get("Authorization"),
+                    )
+                )
+                self.send_response(outer.status)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                """Keep the test output quiet."""
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+
+    def __enter__(self) -> "FakeOpenCodeServer":
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()

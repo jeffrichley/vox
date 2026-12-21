@@ -138,6 +138,7 @@ class DaemonSettings(_Section):
     """The Daemon itself."""
 
     socket: str = setting("", restart_only=True)  # empty: in the vox home
+    agents_allowed: bool = setting(False)  # agent access is off until allowed once
     check_for_updates: bool = setting(True)  # daily, sends only version and OS
     log_level: Literal["info", "debug"] = setting("info")  # debug may log text
 

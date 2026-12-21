@@ -1,6 +1,7 @@
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -134,3 +135,18 @@ def test_a_change_is_global_not_per_agent(daemon: DaemonThread) -> None:
     call_tool("vox_config_set", {"key": "speaking.voice", "value": "alba", "who": "A"})
     got = payload(call_tool("vox_config_get", {"key": "speaking.voice", "who": "B"}))
     assert got["value"] == "alba"
+
+
+def tool_schema(name: str) -> dict[str, Any]:
+    async def run() -> dict[str, Any]:
+        async with Client(build_server()) as client:
+            tools = (await client.list_tools()).tools
+            return next(t for t in tools if t.name == name).input_schema
+
+    return anyio.run(run)
+
+
+def test_a_tool_with_arguments_offers_their_schema() -> None:
+    schema = tool_schema("vox_inbox")
+    assert {"agent", "wait", "timeout", "all"} <= set(schema["properties"])
+    assert schema["required"] == ["agent"]
