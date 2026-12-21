@@ -18,24 +18,56 @@ class Clock(Protocol):
         ...
 
 
+SAMPLE_RATE = 16_000
+"""Audio crossing the Engine's interfaces is 16-bit little-endian mono PCM at this rate."""
+
+
+class MicPermissionError(Exception):
+    """The mic could not be opened because vox may not use it."""
+
+
 class AudioIn(Protocol):
-    """The microphone."""
+    """The microphone: opened once with the Daemon, kept open between Dictations."""
+
+    def open(self) -> None:
+        """Open the mic device; raises MicPermissionError if vox may not use it."""
+        ...
+
+    def close(self) -> None:
+        """Close the mic device."""
+        ...
 
     def start(self) -> None:
-        """Begin capturing."""
+        """Begin keeping what the open mic hears, dropping anything kept before."""
         ...
 
     def stop(self) -> None:
-        """Stop capturing."""
+        """Stop keeping what the mic hears."""
         ...
 
     def read(self) -> bytes:
-        """The next captured chunk, empty if none."""
+        """The audio kept since the last read, empty if none."""
+        ...
+
+
+class VoiceDetector(Protocol):
+    """Finds the speech in captured audio."""
+
+    def prepare(self) -> None:
+        """Load the model (downloading it on first run); called once at Daemon start."""
+        ...
+
+    def speech_only(self, audio: bytes) -> bytes:
+        """`audio` with the silence cut out; empty if nobody spoke."""
         ...
 
 
 class SpeechToText(Protocol):
     """Turns captured audio into text."""
+
+    def prepare(self) -> None:
+        """Load the model (downloading it on first run); called once at Daemon start."""
+        ...
 
     def transcribe(self, audio: bytes) -> str:
         """The text spoken in `audio`."""
@@ -103,6 +135,7 @@ class Engine:
 
     clock: Clock
     audio_in: AudioIn
+    voice_detector: VoiceDetector
     speech_to_text: SpeechToText
     speech_out: SpeechOut
     paste: Paste
@@ -111,12 +144,19 @@ class Engine:
 
     @classmethod
     def default(cls) -> "Engine":
-        """The real Engine: real clock, the other parts unbuilt until their tickets."""
+        """The real Engine: clock, mic, voice detection and speech-to-text; rest unbuilt."""
+        # Imported here so the real parts' libraries load only when the Engine is built.
+        from vox.audio import SoundDeviceAudioIn  # noqa: PLC0415
+        from vox.connection import vox_home  # noqa: PLC0415
+        from vox.speech import SherpaSpeechToText, SherpaVoiceDetector  # noqa: PLC0415
+
         unbuilt = _Unbuilt()
+        models = vox_home() / "models"
         return cls(
             clock=SystemClock(),
-            audio_in=unbuilt,  # type: ignore[arg-type]  # placeholder until built
-            speech_to_text=unbuilt,  # type: ignore[arg-type]  # placeholder until built
+            audio_in=SoundDeviceAudioIn(),
+            voice_detector=SherpaVoiceDetector(models),
+            speech_to_text=SherpaSpeechToText(models),
             speech_out=unbuilt,  # type: ignore[arg-type]  # placeholder until built
             paste=unbuilt,  # type: ignore[arg-type]  # placeholder until built
         )
