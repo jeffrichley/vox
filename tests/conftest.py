@@ -16,6 +16,7 @@ def vox_home(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """A private, short vox home (Unix socket paths are length-limited)."""
     home = Path(tempfile.mkdtemp(prefix="vox"))
     monkeypatch.setenv("VOX_HOME", str(home))
+    monkeypatch.setenv("VOX_CONFIG_HOME", str(home / "config"))
     yield home
     shutil.rmtree(home, ignore_errors=True)
 

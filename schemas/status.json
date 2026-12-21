@@ -56,6 +56,25 @@
     "pending_questions": {
       "title": "Pending Questions",
       "type": "integer"
+    },
+    "settings_error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Settings Error"
+    },
+    "settings_warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Settings Warnings",
+      "type": "array"
     }
   },
   "required": [

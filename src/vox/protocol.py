@@ -40,6 +40,9 @@ class ErrorKind(StrEnum):
     UNKNOWN_AGENT = "unknown_agent"
     UNKNOWN_QUESTION = "unknown_question"
     INVALID_REQUEST = "invalid_request"
+    UNKNOWN_SETTING = "unknown_setting"
+    INVALID_SETTING = "invalid_setting"
+    SETTINGS_INVALID = "settings_invalid"
 
 
 FIX_IT: dict[ErrorKind, str] = {
@@ -63,6 +66,13 @@ FIX_IT: dict[ErrorKind, str] = {
     ),
     ErrorKind.INVALID_REQUEST: (
         "The request is malformed. Check the arguments against docs/protocol.md."
+    ),
+    ErrorKind.UNKNOWN_SETTING: (
+        "No setting has that name. List them with `vox config list`."
+    ),
+    ErrorKind.INVALID_SETTING: "That value does not fit the setting.",
+    ErrorKind.SETTINGS_INVALID: (
+        "Fix it with `vox config edit`; the last good settings keep running."
     ),
 }
 
@@ -114,6 +124,8 @@ class StatusReply(Reply):
     mic: Literal["idle", "recording"]
     muted: bool
     pending_questions: int
+    settings_error: str | None = None
+    settings_warnings: list[str] = Field(default_factory=list)
 
 
 class StartReply(Reply):
@@ -133,3 +145,35 @@ class TextReply(Reply):
     """The text of the last Dictation; empty if there has been none."""
 
     text: str
+
+
+SettingValue = bool | int | float | str | list[str]
+
+
+class ConfigListReply(Reply):
+    """Every setting, by dotted key."""
+
+    path: str
+    settings: dict[str, SettingValue]
+    restart_only: list[str]
+    pending_restart: list[str]
+    warnings: list[str]
+    error: str | None = None
+
+
+class ConfigGetReply(Reply):
+    """One setting."""
+
+    key: str
+    value: SettingValue
+    restart_only: bool
+    pending_restart: bool
+
+
+class ConfigSetReply(Reply):
+    """A setting was changed; restart-only ones say when they take effect."""
+
+    key: str
+    value: SettingValue
+    restart_only: bool
+    message: str | None = None

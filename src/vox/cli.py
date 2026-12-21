@@ -3,6 +3,10 @@
 import asyncio
 import contextlib
 import json
+import os
+import shlex
+import subprocess
+import tomllib
 from importlib.metadata import version
 from typing import Annotated, Any
 
@@ -17,6 +21,8 @@ from vox.mcp_surface import serve_stdio
 from vox.protocol import ProtocolError
 
 app = typer.Typer(help="Local voice dictation.")
+config_app = typer.Typer(help="Read and change settings through the Daemon.")
+app.add_typer(config_app, name="config")
 console = Console()
 err_console = Console(stderr=True)
 
@@ -79,6 +85,13 @@ def status(*, as_json: JsonFlag = False) -> None:
         f"Daemon running (pid {reply['daemon']['pid']}), mic {reply['mic']}, {state}, "
         f"{reply['pending_questions']} pending Questions"
     )
+    if reply["settings_error"]:
+        err_console.print(
+            f"Settings error, running the last good settings: {reply['settings_error']}",
+            soft_wrap=True,
+        )
+    for warning in reply["settings_warnings"]:
+        err_console.print(f"Settings warning: {warning}", soft_wrap=True)
 
 
 @app.command()
@@ -105,3 +118,78 @@ def text(*, as_json: JsonFlag = False) -> None:
     """Print the text of the last Dictation."""
     reply = request("text", as_json)
     typer.echo(json.dumps(reply) if as_json else reply["text"])
+
+
+def _show(value: object) -> str:
+    return json.dumps(value) if isinstance(value, (list, str)) else str(value).lower()
+
+
+def _parse_value(raw: str) -> object:
+    """A TOML value if `raw` is one (`true`, `30`, `["a"]`), else the plain string."""
+    try:
+        return tomllib.loads(f"v = {raw}")["v"]
+    except tomllib.TOMLDecodeError:
+        return raw
+
+
+@config_app.command(name="list")
+def config_list(*, as_json: JsonFlag = False) -> None:
+    """List every setting and its value."""
+    reply = request("config_list", as_json)
+    if as_json:
+        typer.echo(json.dumps(reply))
+        return
+    restart = set(reply["restart_only"])
+    for key, value in reply["settings"].items():
+        note = "  (takes effect on restart)" if key in restart else ""
+        console.print(f"{key} = {_show(value)}{note}", markup=False, soft_wrap=True)
+
+
+@config_app.command(name="get")
+def config_get(key: str, *, as_json: JsonFlag = False) -> None:
+    """Print one setting, like `speaking.voice`."""
+    reply = request("config_get", as_json, {"key": key})
+    if as_json:
+        typer.echo(json.dumps(reply))
+        return
+    console.print(_show(reply["value"]), markup=False, soft_wrap=True)
+
+
+@config_app.command(name="set")
+def config_set(key: str, value: str, *, as_json: JsonFlag = False) -> None:
+    """Change one setting, like `vox config set speaking.voice alba`."""
+    reply = request(
+        "config_set", as_json, {"key": key, "value": _parse_value(value), "who": "cli"}
+    )
+    if as_json:
+        typer.echo(json.dumps(reply))
+        return
+    suffix = f" ({reply['message']})" if reply["message"] else ""
+    console.print(
+        f"{key} = {_show(reply['value'])}{suffix}", markup=False, soft_wrap=True
+    )
+
+
+def launch_editor(path: str) -> None:
+    """Open `path` in `$VISUAL` or `$EDITOR`, else the system opener; wait for it."""
+    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+    if editor:
+        subprocess.run([*shlex.split(editor), path], check=False)
+    else:  # pragma: no cover  # needs a real desktop
+        typer.launch(path, wait=True)
+
+
+@config_app.command(name="edit")
+def config_edit(*, as_json: JsonFlag = False) -> None:
+    """Edit the settings file by hand; the Daemon picks the change up live."""
+    before = request("config_list", as_json)
+    launch_editor(before["path"])
+    after = request("config_list", as_json)
+    if as_json:
+        typer.echo(json.dumps(after))
+    if after["error"]:
+        err_console.print(
+            f"Settings error, keeping the last good settings: {after['error']}",
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1)

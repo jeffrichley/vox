@@ -1,0 +1,89 @@
+{
+  "description": "Every setting, by dotted key.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "path": {
+      "title": "Path",
+      "type": "string"
+    },
+    "settings": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ]
+      },
+      "title": "Settings",
+      "type": "object"
+    },
+    "restart_only": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Restart Only",
+      "type": "array"
+    },
+    "pending_restart": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Pending Restart",
+      "type": "array"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error"
+    }
+  },
+  "required": [
+    "path",
+    "settings",
+    "restart_only",
+    "pending_restart",
+    "warnings"
+  ],
+  "title": "ConfigListReply",
+  "type": "object"
+}

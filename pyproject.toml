@@ -9,6 +9,7 @@ dependencies = [
     "rich>=13.0",
     "sherpa-onnx>=2.0.4",
     "sounddevice>=0.5.6",
+    "tomlkit>=0.15.3",
     "typer>=0.12",
 ]
 
