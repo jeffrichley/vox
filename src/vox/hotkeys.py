@@ -27,6 +27,8 @@ MODIFIERS = (
 )
 KNOWN_KEYS = frozenset((*MODIFIERS, "space", *(f"f{n}" for n in range(1, 13))))
 """The key names a chord may use; the Mac hotkeys part maps them to key codes."""
+NUMBER_KEYS = frozenset("123456789")
+"""Keys that pick an agent by number while the agent keys are held; never part of a chord."""
 
 
 class ChordError(ValueError):
@@ -72,7 +74,19 @@ class Cancel:
     """Drop the Dictation."""
 
 
-Action = Begin | Finish | Cancel
+@dataclass(frozen=True)
+class AgentKeysDown:
+    """The agent keys are all down: note who is in focus now."""
+
+
+@dataclass(frozen=True)
+class Pick:
+    """A number key went down while the agent keys were held: pick agent `number`."""
+
+    number: int
+
+
+Action = Begin | Finish | Cancel | AgentKeysDown | Pick
 
 _IDLE, _HOLD, _TOGGLED, _IGNORING = "idle", "hold", "toggled", "ignoring"
 
@@ -81,9 +95,17 @@ class HotkeyMachine:
     """Key events in, Dictation actions out; no OS, no time."""
 
     def __init__(
-        self, *, paste: Chord, paste_and_enter: Chord, agent: Chord, toggle: Chord
+        self,
+        *,
+        paste: Chord,
+        paste_and_enter: Chord,
+        agent: Chord,
+        toggle: Chord,
+        number_keys: bool = True,
     ) -> None:
-        """Build the machine for these chords."""
+        """Build the machine for these chords; `number_keys` lets numbers pick an agent."""
+        self._agent = agent
+        self._numbers = number_keys
         self._holds = {
             paste: Mode.PASTE,
             paste_and_enter: Mode.PASTE_AND_ENTER,
@@ -109,14 +131,23 @@ class HotkeyMachine:
     def _pressed_down(self, key: str) -> list[Action]:
         if self._phase == _IDLE and key in self._hold_keys:
             self._phase, self._used = _HOLD, {key}
-            return [Begin()]
+            return [Begin(), *self._looking()]
         if self._phase != _HOLD:
             return []
         if key in self._hold_keys:
             self._used.add(key)
-            return []
+            return self._looking()
+        if (
+            self._numbers
+            and key in NUMBER_KEYS
+            and frozenset(self._used) == self._agent
+        ):
+            return [Pick(int(key))]
         self._phase = _IGNORING
         return [Cancel()]
+
+    def _looking(self) -> list[Action]:
+        return [AgentKeysDown()] if frozenset(self._used) == self._agent else []
 
     def aborted(self) -> None:
         """The Begin just returned could not start; ignore keys until released."""

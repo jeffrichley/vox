@@ -17,6 +17,7 @@ from vox.engine import (
     AccessibilityPermissionError,
     Cue,
     Engine,
+    Focus,
     KeyEvent,
     MicPermissionError,
 )
@@ -207,13 +208,28 @@ class FakeHarnessAdapter:
 
 @dataclass
 class FakeTerminalAdapter:
-    """Terminal adapter stand-in: reports the focused agent a test set."""
+    """Terminal adapter stand-in: reports the focus a test set (None: not the front one)."""
 
     name: str = "fake-terminal"
-    focused: str | None = None
+    focus: Focus | None = None
+    crash: bool = False
+    asked: int = 0
 
-    def focused_agent(self) -> str | None:
-        return self.focused
+    def focused(self) -> Focus | None:
+        self.asked += 1
+        if self.crash:
+            raise RuntimeError("terminal is down")
+        return self.focus
+
+
+@dataclass
+class FakeProcesses:
+    """Process tree stand-in: a test says each process's parents."""
+
+    parents: dict[int, list[int]] = field(default_factory=dict)
+
+    def lineage(self, pid: int) -> list[int]:
+        return [pid, *self.parents.get(pid, [])]
 
 
 @dataclass
@@ -230,6 +246,7 @@ class FakeEngine:
     display: FakeDisplay = field(default_factory=FakeDisplay)
     harness: FakeHarnessAdapter = field(default_factory=FakeHarnessAdapter)
     terminal: FakeTerminalAdapter = field(default_factory=FakeTerminalAdapter)
+    processes: FakeProcesses = field(default_factory=FakeProcesses)
 
     def engine(self) -> Engine:
         return Engine(
@@ -243,6 +260,7 @@ class FakeEngine:
             display=self.display,
             harnesses=[self.harness],
             terminals=[self.terminal],
+            processes=self.processes,
         )
 
 

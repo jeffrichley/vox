@@ -204,13 +204,42 @@ class HarnessAdapter(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Focus:
+    """What a terminal says is in focus; the Daemon joins it to an agent.
+
+    Each field is what that terminal can tell, `None` for what it cannot.
+    """
+
+    kind: str
+    """The terminal's name, or `app` when only the front app is known."""
+    pane_id: str | None = None
+    """The focused pane's ID, as the terminal names it (also in the agent's env)."""
+    tty: str | None = None
+    """The tty of the focused pane."""
+    pid: int | None = None
+    """A process the focus belongs to: the pane's, or the front app's."""
+
+
 class TerminalAdapter(Protocol):
-    """One terminal: tells the Daemon which agent is in focus."""
+    """One terminal: tells the Daemon what is in focus, so it can find the agent."""
 
     name: str
 
-    def focused_agent(self) -> str | None:
-        """The agent ID in focus, if any."""
+    def focused(self) -> Focus | None:
+        """What is in focus now, or None if this terminal is not the front one.
+
+        Asked only when the agent keys go down; may block briefly. The first
+        adapter to answer decides: later ones are not asked.
+        """
+        ...
+
+
+class Processes(Protocol):
+    """The machine's processes, to tell which app an agent runs under."""
+
+    def lineage(self, pid: int) -> list[int]:
+        """`pid` then its parent, its parent's parent and so on up."""
         ...
 
 
@@ -220,6 +249,14 @@ class SystemClock:
     def now(self) -> datetime:
         """The current UTC time."""
         return datetime.now(UTC)  # noqa: TID251 - this is the injected clock itself
+
+
+class NoProcesses:
+    """Processes on an OS vox cannot walk: every process stands alone."""
+
+    def lineage(self, pid: int) -> list[int]:
+        """Just `pid`."""
+        return [pid]
 
 
 class NoHotkeys:
@@ -277,6 +314,8 @@ class Engine:
     display: Display
     harnesses: list[HarnessAdapter] = field(default_factory=list)
     terminals: list[TerminalAdapter] = field(default_factory=list)
+    """In asking order: specific terminals first, the generic fallback last."""
+    processes: Processes = field(default_factory=NoProcesses)
 
     @classmethod
     def default(cls) -> "Engine":
@@ -285,18 +324,27 @@ class Engine:
         from vox.adapters import harness_adapters  # noqa: PLC0415
         from vox.audio import SoundDeviceAudioIn  # noqa: PLC0415
         from vox.connection import vox_home  # noqa: PLC0415
+        from vox.processes import PsProcesses  # noqa: PLC0415
         from vox.speech import SherpaSpeechToText, SherpaVoiceDetector  # noqa: PLC0415
+        from vox.terminals import terminal_adapters  # noqa: PLC0415
 
         unbuilt = _Unbuilt()
         models = vox_home() / "models"
         hotkeys: Hotkeys = NoHotkeys()
         display: Display = NoDisplay()
         paste: Paste = unbuilt  # type: ignore[assignment]  # nothing to paste with off the Mac
+        front_pid: Callable[[], int | None] = lambda: None  # noqa: E731 - no front app known off the Mac
         if sys.platform == "darwin":
-            from vox.mac import MacClipboard, MacDisplay, MacHotkeys, MacKeystrokes  # noqa: PLC0415
+            from vox.mac import (  # noqa: PLC0415
+                MacClipboard,
+                MacDisplay,
+                MacHotkeys,
+                MacKeystrokes,
+                mac_front_pid,
+            )
             from vox.paste import ClipboardPaste  # noqa: PLC0415
 
-            hotkeys, display = MacHotkeys(), MacDisplay()
+            hotkeys, display, front_pid = MacHotkeys(), MacDisplay(), mac_front_pid
             paste = ClipboardPaste(MacClipboard(), MacKeystrokes())
         return cls(
             clock=SystemClock(),
@@ -308,4 +356,6 @@ class Engine:
             hotkeys=hotkeys,
             display=display,
             harnesses=harness_adapters(),
+            terminals=terminal_adapters(front_pid),
+            processes=PsProcesses(),
         )
