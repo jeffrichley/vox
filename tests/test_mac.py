@@ -1,3 +1,4 @@
+import os
 import sys
 
 import pytest
@@ -17,6 +18,10 @@ def test_every_key_a_chord_can_name_has_a_mac_key_code() -> None:
     assert set(KEY_CODES) == KNOWN_KEYS | NUMBER_KEYS
 
 
+@pytest.mark.skipif(
+    not (os.environ.get("CI") or os.environ.get("VOX_TEST_REAL_CLIPBOARD") == "1"),
+    reason="borrows the real clipboard: runs on CI, or locally with VOX_TEST_REAL_CLIPBOARD=1",
+)
 def test_the_mac_clipboard_gives_back_what_it_borrowed() -> None:
     from vox.mac import MacClipboard
 
