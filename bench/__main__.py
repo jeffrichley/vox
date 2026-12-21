@@ -27,6 +27,7 @@ from vox.engine import (
 )
 from vox.models import ensure_speech_model, ensure_voice_model
 from vox.settings import SettingsStore
+from vox.speaker import Utterance
 from vox.speech import SherpaSpeechToText, SherpaVoiceDetector
 
 app = typer.Typer(add_completion=False, help="Dictation latency, key release to paste.")
@@ -81,6 +82,32 @@ class TimedPaste:
         self.done.set()
 
 
+class TimedSpeechOut:
+    """A Voice reply that "plays" until cut, noting the moment of the cut."""
+
+    def __init__(self) -> None:
+        self.playing = threading.Event()
+        self.cut_at = 0.0
+        self.cut = threading.Event()
+
+    def prepare(self, voice: str) -> None:
+        pass
+
+    def speak(self, text: str, voice: str) -> None:  # noqa: ARG002
+        self.cut.clear()
+        self.playing.set()
+        self.cut.wait(timeout=30)
+        self.playing.clear()
+
+    def stop(self) -> None:
+        if self.playing.is_set():
+            self.cut_at = time.perf_counter()
+            self.cut.set()
+
+    def close(self) -> None:
+        pass
+
+
 class Keyboard:
     """A keyboard the bench types on."""
 
@@ -120,13 +147,14 @@ class Rig:
         self.audio = ClipAudio()
         self.paste = TimedPaste()
         self.keys = Keyboard()
+        self.speech = TimedSpeechOut()
         self.startup_ms = 0.0
         engine = Engine(
             clock=SystemClock(),
             audio_in=self.audio,
             voice_detector=voice_detector,
             speech_to_text=speech_to_text,
-            speech_out=None,  # type: ignore[arg-type]
+            speech_out=self.speech,
             paste=self.paste,
             hotkeys=self.keys,
             display=Silent(),
@@ -167,12 +195,33 @@ class Rig:
             raise TimeoutError("nothing was pasted")
         return (self.paste.at - released) * 1000, self.paste.text
 
+    def barge_in(self) -> float:
+        """Milliseconds from a dictation key going down to a playing reply being cut."""
+        self.speech.cut.clear()
+        self.daemon.submit(self._speak())
+        if not self.speech.playing.wait(timeout=5):
+            raise TimeoutError("the reply did not start")
+        pressed = time.perf_counter()
+        self.keys.press("right_command", True)
+        if not self.speech.cut.wait(timeout=5):
+            raise TimeoutError("the reply was not cut")
+        self.keys.press("right_command", False)
+        while self.daemon.dictation_id:  # let the Dictation end before the next try
+            time.sleep(0.005)
+        return (self.speech.cut_at - pressed) * 1000
+
+    async def _speak(self) -> None:
+        self.daemon.speaker.enqueue(Utterance("bench", "bench", "a long reply"))
+
 
 def measure(
     rig: Rig, clips: list[Clip], repeats: int, say: Callable[[str], None]
 ) -> dict[str, Any]:
     """Replay every clip `repeats` times (after one warm-up) and summarise."""
     rig.dictate(min(clips, key=lambda c: c.seconds))  # warm-up, not counted
+    barge_in = summarise({"barge_in": [rig.barge_in() for _ in range(repeats * 4)]})[
+        "barge_in"
+    ]
     samples: dict[str, list[float]] = {}
     detail = {}
     for clip in clips:
@@ -192,6 +241,7 @@ def measure(
         "startup_ms": round(rig.startup_ms, 1),
         "buckets": summarise(samples),
         "clips": detail,
+        "barge_in": barge_in,
     }
 
 
@@ -223,6 +273,10 @@ def run(
         typer.echo(
             f"{bucket}: p50 {got['p50']:g} ms  p90 {got['p90']:g} ms  (n={got['n']})"
         )
+    got = result["barge_in"]
+    typer.echo(
+        f"barge-in: p50 {got['p50']:g} ms  p90 {got['p90']:g} ms  (n={got['n']})"
+    )
     if out:
         out.write_text(json.dumps(result, indent=2))
 
