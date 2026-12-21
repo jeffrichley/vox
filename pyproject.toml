@@ -6,6 +6,9 @@ requires-python = ">=3.11"
 dependencies = [
     "mcp>=2.4.0",
     "pydantic>=2.14.4",
+    "pyobjc-framework-applicationservices>=12 ; sys_platform == 'darwin'",
+    "pyobjc-framework-cocoa>=12 ; sys_platform == 'darwin'",
+    "pyobjc-framework-quartz>=12 ; sys_platform == 'darwin'",
     "rich>=13.0",
     "sherpa-onnx>=2.0.4",
     "sounddevice>=0.5.6",
@@ -103,9 +106,16 @@ strict = true
 warn_unused_ignores = true
 files = ["src/vox"]
 
-# sherpa-onnx and sounddevice ship no type information.
+# sherpa-onnx, sounddevice and pyobjc ship no type information.
 [[tool.mypy.overrides]]
-module = ["sherpa_onnx", "sounddevice"]
+module = [
+    "sherpa_onnx",
+    "sounddevice",
+    "AppKit",
+    "ApplicationServices",
+    "PyObjCTools",
+    "Quartz",
+]
 ignore_missing_imports = true
 
 [tool.vulture]
@@ -118,10 +128,15 @@ ignore_names = ["audio", "agent_id", "frames", "time", "status"]
 [tool.coverage.run]
 source = ["src/vox"]
 branch = true
-# These two drive real hardware and real models, which `just check` never loads: the
-# mic is tested on the Mac CI runner only (tests/test_audio_mac.py), the models in
-# `just bench`.
-omit = ["src/vox/audio.py", "src/vox/speech.py"]
+# These drive real hardware, real models and the real Mac, which `just check` never
+# loads: the mic, keyboard and clipboard are tested on the Mac CI runner only
+# (tests/test_audio_mac.py, tests/test_mac.py), the models in `just bench`.
+omit = [
+    "src/vox/audio.py",
+    "src/vox/speech.py",
+    "src/vox/mac.py",
+    "src/vox/mac_panel.py",
+]
 
 [tool.coverage.report]
 fail_under = 85

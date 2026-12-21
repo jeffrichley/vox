@@ -120,7 +120,7 @@ def test_an_agents_change_shows_a_notice_and_speaks_nothing(
     call_tool(
         "vox_config_set", {"key": "speaking.voice", "value": "alba", "who": "Travel"}
     )
-    assert fakes.notifier.shown == ["Travel set voice → alba"]
+    assert fakes.display.notices == ["Travel set voice → alba"]
     assert fakes.speech_out.spoken == []
 
 
@@ -128,7 +128,7 @@ def test_the_persons_change_shows_no_notice(
     cli: CliRunner, daemon: DaemonThread, fakes: FakeEngine
 ) -> None:
     cli.invoke(app, ["config", "set", "speaking.voice", "alba"])
-    assert fakes.notifier.shown == []
+    assert fakes.display.notices == []
 
 
 def test_a_change_is_global_not_per_agent(daemon: DaemonThread) -> None:

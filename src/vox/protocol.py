@@ -37,6 +37,7 @@ class ErrorKind(StrEnum):
     DAEMON_NOT_RUNNING = "daemon_not_running"
     AGENTS_NOT_ALLOWED = "agents_not_allowed"
     MIC_PERMISSION_NEEDED = "mic_permission_needed"
+    ACCESSIBILITY_PERMISSION_NEEDED = "accessibility_permission_needed"
     MIC_BUSY = "mic_busy"
     UNKNOWN_AGENT = "unknown_agent"
     UNKNOWN_QUESTION = "unknown_question"
@@ -59,6 +60,10 @@ FIX_IT: dict[ErrorKind, str] = {
     ErrorKind.MIC_PERMISSION_NEEDED: (
         "vox has no microphone permission. Grant it in System Settings, "
         "Privacy & Security, Microphone."
+    ),
+    ErrorKind.ACCESSIBILITY_PERMISSION_NEEDED: (
+        "vox cannot watch the keyboard for its hotkeys. Grant Accessibility in "
+        "System Settings, Privacy & Security, Accessibility, then restart vox."
     ),
     ErrorKind.MIC_BUSY: (
         "The microphone is in use by another Dictation. Stop it with `vox stop`."

@@ -24,6 +24,7 @@
         "daemon_not_running",
         "agents_not_allowed",
         "mic_permission_needed",
+        "accessibility_permission_needed",
         "mic_busy",
         "unknown_agent",
         "unknown_question",

@@ -10,7 +10,14 @@ from pathlib import Path
 from vox.agents import Agent
 from vox.connection import Endpoint
 from vox.daemon import Daemon
-from vox.engine import Engine, MicPermissionError
+from vox.engine import (
+    NOTICE_SECONDS,
+    AccessibilityPermissionError,
+    Cue,
+    Engine,
+    KeyEvent,
+    MicPermissionError,
+)
 from vox.protocol import InboxMessage
 
 
@@ -102,19 +109,67 @@ class FakePaste:
     """Paste stand-in: records what was pasted."""
 
     pasted: list[str] = field(default_factory=list)
+    entered: list[bool] = field(default_factory=list)
 
-    def paste(self, text: str) -> None:
+    def paste(self, text: str, *, enter: bool = False) -> None:
         self.pasted.append(text)
+        self.entered.append(enter)
 
 
 @dataclass
-class FakeNotifier:
-    """Notifier stand-in: records the notices shown."""
+class FakeHotkeys:
+    """Keyboard stand-in: a test types with `press` and `release`."""
 
-    shown: list[str] = field(default_factory=list)
+    on_key: KeyEvent | None = None
+    deny: bool = False
 
-    def notify(self, text: str) -> None:
-        self.shown.append(text)
+    def listen(self, on_key: KeyEvent) -> None:
+        if self.deny:
+            raise AccessibilityPermissionError("denied")
+        self.on_key = on_key
+
+    def stop(self) -> None:
+        self.on_key = None
+
+    def press(self, key: str) -> None:
+        assert self.on_key, "the Daemon is not listening"
+        self.on_key(key, True)
+
+    def release(self, key: str) -> None:
+        assert self.on_key, "the Daemon is not listening"
+        self.on_key(key, False)
+
+
+@dataclass
+class FakeDisplay:
+    """Screen stand-in: records what the Daemon showed."""
+
+    indicator_live: bool = False
+    indicator_changes: list[bool] = field(default_factory=list)
+    labels: list[tuple[str | None, str | None]] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)
+    notifications: list[tuple[str, str]] = field(default_factory=list)
+    cues: list[Cue] = field(default_factory=list)
+    closed: bool = False
+
+    def indicator(self, live: bool) -> None:
+        self.indicator_live = live
+        self.indicator_changes.append(live)
+
+    def label(self, text: str | None, detail: str | None = None) -> None:
+        self.labels.append((text, detail))
+
+    def notice(self, text: str, seconds: float = NOTICE_SECONDS) -> None:
+        self.notices.append(text)
+
+    def notify(self, title: str, text: str) -> None:
+        self.notifications.append((title, text))
+
+    def play(self, cue: Cue) -> None:
+        self.cues.append(cue)
+
+    def close(self) -> None:
+        self.closed = True
 
 
 @dataclass
@@ -169,7 +224,8 @@ class FakeEngine:
     speech_to_text: FakeSpeechToText = field(default_factory=FakeSpeechToText)
     speech_out: FakeSpeechOut = field(default_factory=FakeSpeechOut)
     paste: FakePaste = field(default_factory=FakePaste)
-    notifier: FakeNotifier = field(default_factory=FakeNotifier)
+    hotkeys: FakeHotkeys = field(default_factory=FakeHotkeys)
+    display: FakeDisplay = field(default_factory=FakeDisplay)
     harness: FakeHarnessAdapter = field(default_factory=FakeHarnessAdapter)
     terminal: FakeTerminalAdapter = field(default_factory=FakeTerminalAdapter)
 
@@ -181,7 +237,8 @@ class FakeEngine:
             speech_to_text=self.speech_to_text,
             speech_out=self.speech_out,
             paste=self.paste,
-            notifier=self.notifier,
+            hotkeys=self.hotkeys,
+            display=self.display,
             harnesses=[self.harness],
             terminals=[self.terminal],
         )
