@@ -4,6 +4,8 @@ import sys
 from collections.abc import Callable
 
 from vox.engine import Focus, TerminalAdapter
+from vox.terminal_herdr import HerdrTerminal
+from vox.terminal_tmux import TmuxTerminal
 
 
 class GenericTerminal:
@@ -26,9 +28,12 @@ class GenericTerminal:
         return None if pid is None else Focus(kind="app", pid=pid)
 
 
-def terminal_adapters(front_pid: Callable[[], int | None]) -> list[TerminalAdapter]:
+def terminal_adapters(
+    front_pid: Callable[[], int | None],
+    front_bundle: Callable[[], str | None] = lambda: None,
+) -> list[TerminalAdapter]:
     """Every Terminal adapter vox ships, specific ones first; adding one is one line here."""
-    specific: list[TerminalAdapter] = []
+    specific: list[TerminalAdapter] = [HerdrTerminal(front_bundle), TmuxTerminal()]
     if sys.platform == "darwin":
         from vox.mac_terminals import (  # noqa: PLC0415
             AppleTerminal,

@@ -29,3 +29,16 @@ def test_a_processs_lineage_runs_from_itself_up_through_its_parent() -> None:
     chain = PsProcesses().lineage(os.getpid())
     assert chain[0] == os.getpid()
     assert chain[1] == os.getppid()
+
+
+def test_the_real_query_runner_gives_nothing_for_a_missing_tool() -> None:
+    from vox.terminal_query import run_query
+
+    assert run_query(["vox-no-such-tool-135"]) is None
+
+
+def test_the_real_query_runner_gives_output_or_nothing_by_exit_code() -> None:
+    from vox.terminal_query import run_query
+
+    assert run_query([sys.executable, "-c", "print('ok')"]) == "ok\n"
+    assert run_query([sys.executable, "-c", "raise SystemExit(1)"]) is None

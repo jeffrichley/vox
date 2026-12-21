@@ -44,3 +44,10 @@ def test_the_mac_names_the_front_app_by_process_id() -> None:
 
     pid = mac_front_pid()
     assert pid is None or pid > 0
+
+
+def test_the_mac_names_the_front_app_by_bundle_id() -> None:
+    from vox.mac import mac_front_bundle
+
+    bundle = mac_front_bundle()
+    assert bundle is None or "." in bundle

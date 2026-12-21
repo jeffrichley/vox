@@ -121,12 +121,16 @@ def test_the_mac_terminals_come_before_the_generic_fallback_on_a_mac(
 ) -> None:
     monkeypatch.setattr("sys.platform", "darwin")
     names = [a.name for a in terminal_adapters(lambda: None)]
-    assert names == ["iterm2", "terminal", "ghostty", "generic"]
+    assert names == ["herdr", "tmux", "iterm2", "terminal", "ghostty", "generic"]
 
 
 def test_no_mac_terminal_is_shipped_off_a_mac(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.platform", "linux")
-    assert [a.name for a in terminal_adapters(lambda: None)] == ["generic"]
+    assert [a.name for a in terminal_adapters(lambda: None)] == [
+        "herdr",
+        "tmux",
+        "generic",
+    ]
 
 
 @pytest.mark.skipif(
