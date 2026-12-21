@@ -70,6 +70,10 @@ class VoiceDetector(Protocol):
         """`audio` with the silence cut out; empty if nobody spoke."""
         ...
 
+    def has_speech(self, audio: bytes) -> bool:
+        """Whether someone speaks in `audio`, a window of about half a second or more."""
+        ...
+
 
 class SpeechToText(Protocol):
     """Turns captured audio into text."""

@@ -330,6 +330,11 @@ class AskArgs(_Args):
         description="Seconds until an unanswered Question expires; 0 never; "
         "default is the `[questions]` setting (off).",
     )
+    open_mic: bool = Field(
+        default=False,
+        description="Open the mic by itself after the Question is spoken, so the "
+        "person answers aloud; it goes to you. Needs `[questions] open_mic` on.",
+    )
 
 
 class AskReply(Reply):

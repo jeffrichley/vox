@@ -79,6 +79,10 @@ class FakeVoiceDetector:
     def speech_only(self, audio: bytes) -> bytes:
         return b"" if self.silent else audio
 
+    def has_speech(self, audio: bytes) -> bool:
+        """Speech is any non-zero byte, so a test sends SPEECH or QUIET chunks."""
+        return not self.silent and any(audio)
+
 
 @dataclass
 class FakeSpeechToText:

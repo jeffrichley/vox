@@ -321,11 +321,18 @@ def ask(
         float | None,
         typer.Option(help="Seconds until it expires; default off, 0 never."),
     ] = None,
+    open_mic: Annotated[
+        bool, typer.Option("--open-mic", help="Open the mic after it is spoken.")
+    ] = False,
     *,
     as_json: JsonFlag = False,
 ) -> None:
     """Ask the person a Question and keep working; prints the question ID."""
-    reply = request("ask", as_json, {"agent": agent, "text": text, "timeout": timeout})
+    reply = request(
+        "ask",
+        as_json,
+        {"agent": agent, "text": text, "timeout": timeout, "open_mic": open_mic},
+    )
     typer.echo(json.dumps(reply) if as_json else reply["question_id"])
 
 

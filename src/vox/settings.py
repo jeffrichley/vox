@@ -97,7 +97,9 @@ class Speaking(_Section):
 class Questions(_Section):
     """Questions agents ask."""
 
-    open_mic_silence_seconds: float = setting(10.0)  # 0: off
+    open_mic: bool = setting(True)
+    open_mic_silence_seconds: float = setting(10.0)  # nobody speaks: close; 0: off
+    answer_silence_seconds: float = setting(1.5)  # silence that ends an answer
     timeout_seconds: float = setting(0.0)  # 0: off
 
 

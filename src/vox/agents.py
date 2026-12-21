@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS questions (
     text TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     expires_at INTEGER,
-    state TEXT NOT NULL DEFAULT 'pending'
+    state TEXT NOT NULL DEFAULT 'pending',
+    open_mic INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -73,6 +74,8 @@ class Question:
     text: str
     time: datetime
     expires_at: datetime | None = None
+    open_mic: bool = False
+    """Whether the mic opens by itself after the Question is spoken."""
 
 
 def _stamp(moment: datetime) -> int:
@@ -105,6 +108,15 @@ class AgentStore:
             self._connection.row_factory = sqlite3.Row
             with self._connection:
                 self._connection.executescript(_SCHEMA)
+                columns = {
+                    row["name"]
+                    for row in self._connection.execute("PRAGMA table_info(questions)")
+                }
+                if "open_mic" not in columns:  # a file from before open-mic Questions
+                    self._connection.execute(
+                        "ALTER TABLE questions"
+                        " ADD COLUMN open_mic INTEGER NOT NULL DEFAULT 0"
+                    )
         return self._connection
 
     def close(self) -> None:
@@ -258,21 +270,29 @@ class AgentStore:
     # --- questions -----------------------------------------------------------
 
     def add_question(
-        self, agent_id: str, text: str, now: datetime, timeout_seconds: float
+        self,
+        agent_id: str,
+        text: str,
+        now: datetime,
+        timeout_seconds: float,
+        *,
+        open_mic: bool = False,
     ) -> Question:
         """Queue a Question; `timeout_seconds` of 0 means it never expires."""
         expires = now + timedelta(seconds=timeout_seconds) if timeout_seconds else None
-        question = Question(uuid4().hex[:8], agent_id, text, now, expires)
+        question = Question(uuid4().hex[:8], agent_id, text, now, expires, open_mic)
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO questions (id, agent_id, text, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO questions"
+                " (id, agent_id, text, created_at, expires_at, open_mic)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     question.id,
                     agent_id,
                     text,
                     _stamp(now),
                     _stamp(expires) if expires else None,
+                    int(open_mic),
                 ),
             )
         return question
@@ -290,6 +310,7 @@ class AgentStore:
                 text=row["text"],
                 time=_moment(row["created_at"]),
                 expires_at=_moment(row["expires_at"]) if row["expires_at"] else None,
+                open_mic=bool(row["open_mic"]),
             )
             for row in rows
         ]
