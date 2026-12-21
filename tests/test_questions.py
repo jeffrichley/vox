@@ -1,38 +1,14 @@
-import json
-import time
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
-from tests.helpers import DaemonThread, FakeEngine
-from vox.cli import app
-
-
-def run(cli: CliRunner, *args: str) -> tuple[int, dict[str, Any]]:
-    result = cli.invoke(app, [*args, "--json"])
-    return result.exit_code, json.loads(result.output)
-
-
-def ok(cli: CliRunner, *args: str) -> dict[str, Any]:
-    code, reply = run(cli, *args)
-    assert code == 0, reply
-    return reply
-
-
-def wait_for(condition: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.005)
+from tests.helpers import DaemonThread, FakeEngine, ok, run, wait_for
 
 
 @pytest.fixture
-def agent(cli: CliRunner, daemon: DaemonThread) -> str:
-    ok(cli, "config", "set", "daemon.agents_allowed", "true")
-    return str(ok(cli, "agent", "register", "--folder", "/work/travel")["agent_id"])
+def agent_folder() -> str:
+    return "/work/travel"  # the agent is named `travel`
 
 
 def ask(cli: CliRunner, agent: str, text: str = "Which hotel?", *more: str) -> str:

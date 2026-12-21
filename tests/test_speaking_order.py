@@ -1,32 +1,14 @@
 """Who speaks first when several agents are waiting, and who answers aloud."""
 
-import json
-import time
-from collections.abc import Callable
 from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
-from tests.helpers import DaemonThread
+from tests.helpers import DaemonThread, ok, wait_for
 from tests.test_routing_keys import hold
-from vox.cli import app
 from vox.engine import Focus
 from vox.speaker import Utterance
-
-
-def ok(cli: CliRunner, *args: str) -> dict[str, Any]:
-    result = cli.invoke(app, [*args, "--json"])
-    assert result.exit_code == 0, result.output
-    parsed: dict[str, Any] = json.loads(result.output)
-    return parsed
-
-
-def until(condition: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.005)
 
 
 @pytest.fixture
@@ -59,16 +41,18 @@ def spoken_order(
     speech = daemon.fakes.speech_out
     speech.hold = True
     say(cli, agents["docs"], "first")
-    until(lambda: speech.spoken)
+    wait_for(lambda: speech.spoken)
     for name in waiting:
         say(cli, agents[name], f"{name} update")
     for name in questions:
         text = f"{name} asks"
         question = Utterance(name, agents[name], text, "question")
         daemon.daemon.submit(_enqueue(daemon, question)).result(timeout=5)
-    until(lambda: len(daemon.daemon.speaker.waiting) == len(waiting) + len(questions))
+    wait_for(
+        lambda: len(daemon.daemon.speaker.waiting) == len(waiting) + len(questions)
+    )
     speech.release()
-    until(lambda: len(speech.spoken) == 1 + len(waiting) + len(questions))
+    wait_for(lambda: len(speech.spoken) == 1 + len(waiting) + len(questions))
     return speech.texts[1:]
 
 
@@ -131,15 +115,15 @@ def test_speaking_shows_the_name_and_notes_who_spoke_for_routing(
 ) -> None:
     daemon.fakes.speech_out.hold = True
     say(cli, agents["pooka"], "done")
-    until(lambda: daemon.fakes.speech_out.spoken)
+    wait_for(lambda: daemon.fakes.speech_out.spoken)
     assert "pooka: update" in daemon.fakes.display.notices
     # speaking: the routing window is open however much time passes
     daemon.fakes.clock.advance(100)
     assert daemon.daemon.router.look().spoke is not None
     assert daemon.daemon.router.look().spoke.agent_id == agents["pooka"]  # type: ignore[union-attr]
     daemon.fakes.speech_out.release()
-    until(lambda: daemon.daemon.speaker.speaking is None)
-    until(lambda: daemon.daemon.router.look().spoke.seconds_ago < 1)  # type: ignore[union-attr]
+    wait_for(lambda: daemon.daemon.speaker.speaking is None)
+    wait_for(lambda: daemon.daemon.router.look().spoke.seconds_ago < 1)  # type: ignore[union-attr]
 
 
 def _heard(cli: CliRunner, agent: str) -> list[dict[str, Any]]:
@@ -151,7 +135,7 @@ def test_an_agent_out_of_focus_is_asked_to_answer_aloud(
 ) -> None:
     daemon.fakes.terminal.focus = Focus("fake", tty="ttys1")
     hold(daemon.fakes, "docs", number="3")
-    until(lambda: _heard(cli, agents["docs"]))
+    wait_for(lambda: _heard(cli, agents["docs"]))
     [message] = _heard(cli, agents["docs"])
     assert message["reply_aloud"] is True
 
@@ -161,7 +145,7 @@ def test_the_agent_in_focus_is_not(
 ) -> None:
     daemon.fakes.terminal.focus = Focus("fake", tty="ttys1")
     hold(daemon.fakes, "hello")
-    until(lambda: _heard(cli, agents["travel"]))
+    wait_for(lambda: _heard(cli, agents["travel"]))
     assert _heard(cli, agents["travel"])[0]["reply_aloud"] is False
 
 
@@ -170,7 +154,7 @@ def test_the_setting_turns_answering_aloud_off(
 ) -> None:
     ok(cli, "config", "set", "speaking.unfocused_answer_aloud", "false")
     hold(daemon.fakes, "hello", number="2")
-    until(lambda: _heard(cli, agents["pooka"]))
+    wait_for(lambda: _heard(cli, agents["pooka"]))
     assert _heard(cli, agents["pooka"])[0]["reply_aloud"] is False
 
 
@@ -179,7 +163,7 @@ def test_muted_speech_never_asks_for_an_answer_aloud(
 ) -> None:
     ok(cli, "mute")
     hold(daemon.fakes, "hello", number="2")
-    until(lambda: _heard(cli, agents["pooka"]))
+    wait_for(lambda: _heard(cli, agents["pooka"]))
     assert _heard(cli, agents["pooka"])[0]["reply_aloud"] is False
 
 

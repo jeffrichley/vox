@@ -1,4 +1,3 @@
-import json
 import threading
 import time
 from pathlib import Path
@@ -7,21 +6,9 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from tests.helpers import DaemonThread, FakeEngine
+from tests.helpers import DaemonThread, FakeEngine, ok, run
 from vox import client
-from vox.cli import app
 from vox.protocol import ProtocolError
-
-
-def run(cli: CliRunner, *args: str) -> tuple[int, dict[str, Any]]:
-    result = cli.invoke(app, [*args, "--json"])
-    return result.exit_code, json.loads(result.output)
-
-
-def ok(cli: CliRunner, *args: str) -> dict[str, Any]:
-    code, reply = run(cli, *args)
-    assert code == 0, reply
-    return reply
 
 
 def error_kind(cli: CliRunner, *args: str) -> str:

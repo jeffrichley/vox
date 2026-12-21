@@ -9,8 +9,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
+
+from typer.testing import CliRunner
 
 from vox.agents import Agent
+from vox.cli import app
 from vox.connection import Endpoint
 from vox.daemon import Daemon
 from vox.engine import (
@@ -369,6 +373,19 @@ class DaemonThread:
         self.daemon.submit(
             self.daemon.post(agent_id, kind, text, question_id=question_id)  # type: ignore[arg-type]  # tests pass a plain str kind
         ).result(timeout=10)
+
+
+def run(cli: CliRunner, *args: str) -> tuple[int, dict[str, Any]]:
+    """Run `vox <args> --json`; the exit code and the reply, success or error."""
+    result = cli.invoke(app, [*args, "--json"])
+    return result.exit_code, json.loads(result.output)
+
+
+def ok(cli: CliRunner, *args: str) -> dict[str, Any]:
+    """Run `vox <args> --json`, which must succeed; the reply."""
+    code, reply = run(cli, *args)
+    assert code == 0, reply
+    return reply
 
 
 def wait_for(condition: Callable[[], object]) -> None:

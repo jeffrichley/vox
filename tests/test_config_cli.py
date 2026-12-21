@@ -8,14 +8,8 @@ import pytest
 from typer.testing import CliRunner
 
 import vox.cli
-from tests.helpers import DaemonThread
+from tests.helpers import DaemonThread, ok
 from vox.cli import app
-
-
-def run(cli: CliRunner, *args: str) -> dict:
-    result = cli.invoke(app, [*args, "--json"])
-    assert result.exit_code == 0, result.output
-    return json.loads(result.output)
 
 
 def config_file(vox_home: Path) -> Path:
@@ -23,7 +17,7 @@ def config_file(vox_home: Path) -> Path:
 
 
 def test_list_json_shows_every_default(cli: CliRunner, daemon: DaemonThread) -> None:
-    reply = run(cli, "config", "list")
+    reply = ok(cli, "config", "list")
     assert reply["protocol"] == 1
     assert reply["settings"]["speaking.voice"] == "anna"
     assert reply["settings"]["inbox.message_lifetime_days"] == 7
@@ -42,15 +36,15 @@ def test_list_without_json_prints_keys_and_restart_note(
 def test_get_and_set_round_trip_through_the_daemon(
     cli: CliRunner, daemon: DaemonThread, vox_home: Path
 ) -> None:
-    assert run(cli, "config", "set", "speaking.voice", "alba")["value"] == "alba"
-    assert run(cli, "config", "get", "speaking.voice")["value"] == "alba"
+    assert ok(cli, "config", "set", "speaking.voice", "alba")["value"] == "alba"
+    assert ok(cli, "config", "get", "speaking.voice")["value"] == "alba"
     assert 'voice = "alba"' in config_file(vox_home).read_text()
     assert daemon.daemon.settings.current.speaking.voice == "alba"
 
 
 def test_set_parses_booleans_and_numbers(cli: CliRunner, daemon: DaemonThread) -> None:
-    run(cli, "config", "set", "speaking.enabled", "false")
-    run(cli, "config", "set", "inbox.waiting_call_seconds", "40")
+    ok(cli, "config", "set", "speaking.enabled", "false")
+    ok(cli, "config", "set", "inbox.waiting_call_seconds", "40")
     assert daemon.daemon.settings.current.speaking.enabled is False
     assert daemon.daemon.settings.current.inbox.waiting_call_seconds == 40
 
@@ -89,10 +83,10 @@ def test_get_of_unknown_key_refuses(cli: CliRunner, daemon: DaemonThread) -> Non
 def test_restart_only_set_says_takes_effect_on_restart(
     cli: CliRunner, daemon: DaemonThread
 ) -> None:
-    reply = run(cli, "config", "set", "engine.speech_model", "big")
+    reply = ok(cli, "config", "set", "engine.speech_model", "big")
     assert reply["restart_only"] is True
     assert reply["message"] == "takes effect on restart"
-    assert run(cli, "config", "list")["pending_restart"] == ["engine.speech_model"]
+    assert ok(cli, "config", "list")["pending_restart"] == ["engine.speech_model"]
     plain = cli.invoke(app, ["config", "set", "daemon.socket", "x"])
     assert "restart" in plain.output
 
@@ -101,7 +95,7 @@ def test_set_logs_who_with_the_cli(
     cli: CliRunner, daemon: DaemonThread, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.INFO, logger="vox.settings"):
-        run(cli, "config", "set", "speaking.voice", "alba")
+        ok(cli, "config", "set", "speaking.voice", "alba")
     assert "by cli" in caplog.text
 
 
@@ -110,7 +104,7 @@ def test_agent_name_in_set_is_logged_as_who(
 ) -> None:
     from vox import client
 
-    run(cli, "config", "set", "daemon.agents_allowed", "true")
+    ok(cli, "config", "set", "daemon.agents_allowed", "true")
     with caplog.at_level(logging.INFO, logger="vox.settings"):
         client.call(
             "config_set",
@@ -132,11 +126,11 @@ def test_hand_edit_is_picked_up_live(
 def test_invalid_hand_edit_shows_in_status_and_keeps_last_good(
     cli: CliRunner, daemon: DaemonThread, vox_home: Path
 ) -> None:
-    run(cli, "config", "set", "speaking.voice", "alba")
+    ok(cli, "config", "set", "speaking.voice", "alba")
     config_file(vox_home).write_text("[[[")
-    status = run(cli, "status")
+    status = ok(cli, "status")
     assert status["settings_error"]
-    assert run(cli, "config", "get", "speaking.voice")["value"] == "alba"
+    assert ok(cli, "config", "get", "speaking.voice")["value"] == "alba"
     plain = cli.invoke(app, ["status"])
     assert "Settings error" in plain.output
     refused = cli.invoke(app, ["config", "set", "speaking.voice", "x", "--json"])
@@ -147,7 +141,7 @@ def test_status_shows_warnings_for_unknown_keys(
     cli: CliRunner, daemon: DaemonThread, vox_home: Path
 ) -> None:
     config_file(vox_home).write_text("version = 2\nshiny = 1\n")
-    status = run(cli, "status")
+    status = ok(cli, "status")
     assert status["settings_error"] is None
     assert any("shiny" in w for w in status["settings_warnings"])
     assert "Settings warning" in cli.invoke(app, ["status"]).output
@@ -184,7 +178,7 @@ def test_edit_with_a_good_result_exits_zero_and_applies(
         lambda path: Path(path).write_text('version = 1\n[speaking]\nvoice = "z"\n'),
     )
     assert cli.invoke(app, ["config", "edit", "--json"]).exit_code == 0
-    assert run(cli, "config", "get", "speaking.voice")["value"] == "z"
+    assert ok(cli, "config", "get", "speaking.voice")["value"] == "z"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell quoting")

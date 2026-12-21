@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from tests.helpers import DaemonThread, FakeEngine
+from tests.helpers import DaemonThread, FakeEngine, ok
 
 
 @pytest.fixture(autouse=True)
@@ -50,3 +50,16 @@ def daemon(vox_home: Path, fakes: FakeEngine) -> Iterator[DaemonThread]:
     running.start()
     yield running
     running.stop()
+
+
+@pytest.fixture
+def agent_folder() -> str:
+    """The folder `agent` registers in, and so the name it is given; a module overrides it."""
+    return "/work/vox"
+
+
+@pytest.fixture
+def agent(cli: CliRunner, daemon: DaemonThread, agent_folder: str) -> str:
+    """The ID of one registered agent, with agents allowed."""
+    ok(cli, "config", "set", "daemon.agents_allowed", "true")
+    return str(ok(cli, "agent", "register", "--folder", agent_folder)["agent_id"])

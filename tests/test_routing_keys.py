@@ -1,35 +1,14 @@
 """The agent keys, routed: who a Dictation reaches, driven through the Daemon."""
 
-import json
 import os
 import time
-from collections.abc import Callable
 from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
-from tests.helpers import DaemonThread, FakeEngine
-from vox.cli import app
+from tests.helpers import DaemonThread, FakeEngine, ok, run, wait_for
 from vox.engine import Focus
-
-
-def run(cli: CliRunner, *args: str) -> tuple[int, dict[str, Any]]:
-    result = cli.invoke(app, [*args, "--json"])
-    return result.exit_code, json.loads(result.output)
-
-
-def ok(cli: CliRunner, *args: str) -> dict[str, Any]:
-    code, reply = run(cli, *args)
-    assert code == 0, reply
-    return reply
-
-
-def wait_for(condition: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.005)
 
 
 @pytest.fixture
