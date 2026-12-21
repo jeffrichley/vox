@@ -23,6 +23,25 @@ the same JSON as the command's `--json` output. A failure is an MCP tool error w
 text is the same error JSON the CLI prints. The MCP server only talks to a running
 Daemon; it never starts one.
 
+### Operations
+
+Every operation, its CLI command and its MCP tool. "Agent access" is whether it needs
+`daemon.agents_allowed`. `vox unmute` has no tool: only the person unmutes.
+
+| Operation | CLI | MCP tool | Agent access |
+|---|---|---|---|
+| `status` | `vox status` | `vox_status` | no |
+| `config_list`, `config_get`, `config_set` | `vox config list\|get\|set` | `vox_config_list`, `vox_config_get`, `vox_config_set` | yes over MCP |
+| `start`, `stop`, `text` | `vox start`, `vox stop`, `vox text` | `vox_start`, `vox_stop`, `vox_text` | no |
+| `register` | `vox agent register` | `vox_register` | yes |
+| `rename` | `vox agent rename` | `vox_rename`: the person said "call yourself docs" (user story 23) | yes |
+| `unregister` | `vox agent unregister` | `vox_unregister`: the session closed; its messages wait for it to resume | yes |
+| `inbox` | `vox inbox` | `vox_inbox` | yes |
+| `say` | `vox say` | `vox_say` | yes |
+| `mute` | `vox mute` | `vox_mute` | no |
+| `unmute` | `vox unmute` | none | person only |
+| `ask`, `cancel` | `vox ask`, `vox cancel` | `vox_ask`, `vox_cancel` | yes |
+
 ## `vox status --json`
 
 Daemon, mic, mute and pending Questions. Schema: [`schemas/status.json`](../schemas/status.json).
