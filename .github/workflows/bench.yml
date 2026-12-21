@@ -55,10 +55,10 @@ jobs:
           fi
       - name: Bench main
         if: steps.base.outputs.has == 'true'
-        run: just bench out=../base-result.json
+        run: just bench bench/clips ../base-result.json
         working-directory: base
       - name: Bench the pull request
-        run: just bench out=../head-result.json
+        run: just bench bench/clips ../head-result.json
         working-directory: head
       - name: Compare
         if: steps.base.outputs.has == 'true'

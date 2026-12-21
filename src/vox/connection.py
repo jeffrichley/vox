@@ -43,9 +43,14 @@ class Endpoint:
 
     def connect(self, timeout: float = 5.0) -> socket.socket:
         """Open a client connection; raises OSError if nothing is listening."""
-        if self.tcp:
+        if self.tcp or sys.platform == "win32":
             port = int(self.path.read_text().strip())
             return socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        return self._connect_unix(timeout)
+
+    def _connect_unix(self, timeout: float) -> socket.socket:
+        if sys.platform == "win32":  # pragma: no cover - Windows has no Unix sockets
+            raise OSError("no Unix sockets on Windows")
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         try:
@@ -69,11 +74,16 @@ class Endpoint:
         if self.is_listening():
             raise AlreadyListeningError(str(self.path))
         self.path.unlink(missing_ok=True)  # stale: nothing answered
-        if self.tcp:
+        if self.tcp or sys.platform == "win32":
             server = await asyncio.start_server(handler, "127.0.0.1", 0)
             port = server.sockets[0].getsockname()[1]
             self.path.write_text(str(port))
             return server
+        return await self._listen_unix(handler)
+
+    async def _listen_unix(self, handler: HANDLER) -> asyncio.Server:
+        if sys.platform == "win32":  # pragma: no cover - Windows has no Unix sockets
+            raise OSError("no Unix sockets on Windows")
         server = await asyncio.start_unix_server(handler, str(self.path))
         self.path.chmod(0o600)
         return server
