@@ -32,6 +32,10 @@ class MicPermissionError(Exception):
     """The mic could not be opened because vox may not use it."""
 
 
+class MicLostError(Exception):
+    """The open mic went away: the Mac slept or the input device changed."""
+
+
 class AudioIn(Protocol):
     """The microphone: opened once with the Daemon, kept open between Dictations."""
 
@@ -44,7 +48,10 @@ class AudioIn(Protocol):
         ...
 
     def start(self) -> None:
-        """Begin keeping what the open mic hears, dropping anything kept before."""
+        """Begin keeping what the open mic hears, dropping anything kept before.
+
+        Raises MicLostError if the mic went away since it was opened.
+        """
         ...
 
     def stop(self) -> None:
@@ -53,6 +60,28 @@ class AudioIn(Protocol):
 
     def read(self) -> bytes:
         """The audio kept since the last read, empty if none."""
+        ...
+
+    def hearing(self) -> bool:
+        """Whether real audio, not silence, has arrived since `start`.
+
+        A Bluetooth mic sends 0.3 to 0.5 s of silence while it wakes.
+        """
+        ...
+
+    def delivery_delay(self) -> float:
+        """Seconds the mic still delivers audio after a key release.
+
+        More than 0 only for a Bluetooth mic: read from macOS or measured once per
+        device. Other mics return 0.
+        """
+        ...
+
+    def recover(self) -> None:
+        """Reopen the audio system and the mic after sleep or a device change.
+
+        Raises MicPermissionError if no mic can be opened.
+        """
         ...
 
 

@@ -1,19 +1,9 @@
-import time
-from collections.abc import Callable
-
 import pytest
 from typer.testing import CliRunner
 
-from tests.helpers import DaemonThread, FakeEngine
+from tests.helpers import DaemonThread, FakeEngine, wait_for
 from vox.cli import app
 from vox.engine import Cue
-
-
-def wait_for(condition: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.005)
 
 
 def hold(fakes: FakeEngine, key: str, said: str = "hello there") -> None:

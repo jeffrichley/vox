@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ from vox.engine import (
     Cue,
     Engine,
     KeyEvent,
+    MicLostError,
     MicPermissionError,
 )
 
@@ -39,7 +41,18 @@ class FakeAudioIn:
     chunks: list[bytes] = field(default_factory=list)
     recording: bool = False
     opened: int = 0
+    closed: int = 0
     deny: bool = False
+    hears: bool = True
+    """Whether real audio has arrived since `start` (a waking mic sends silence first)."""
+    delay: float = 0.0
+    """The mic's delivery delay: more than 0 only for a Bluetooth mic."""
+    lost: bool = False
+    """The mic vanished (sleep, device change): `start` fails until `recover`."""
+    recovered: int = 0
+    started_at: float = 0.0
+    kept_for: float = 0.0
+    """How long `start` to `stop` lasted, in seconds."""
 
     def open(self) -> None:
         if self.deny:
@@ -47,13 +60,30 @@ class FakeAudioIn:
         self.opened += 1
 
     def close(self) -> None:
-        pass
+        self.closed += 1
 
     def start(self) -> None:
+        if self.lost:
+            raise MicLostError("the mic went away")
         self.recording = True
+        self.started_at = time.monotonic()
 
     def stop(self) -> None:
+        if self.recording:
+            self.kept_for = time.monotonic() - self.started_at
         self.recording = False
+
+    def hearing(self) -> bool:
+        return self.hears
+
+    def delivery_delay(self) -> float:
+        return self.delay
+
+    def recover(self) -> None:
+        if self.deny:
+            raise MicPermissionError("denied")
+        self.lost = False
+        self.recovered += 1
 
     def read(self) -> bytes:
         return self.chunks.pop(0) if self.chunks else b""
@@ -244,6 +274,14 @@ class DaemonThread:
             return
         self.daemon.stop()
         self._thread.join(timeout=10)
+
+
+def wait_for(condition: Callable[[], object]) -> None:
+    """Wait up to 5 s for `condition`, failing the test if it never holds."""
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.005)
 
 
 def run_in_thread(fn: Callable[[], None]) -> threading.Thread:

@@ -30,6 +30,7 @@ from vox.engine import (
     AccessibilityPermissionError,
     Cue,
     Engine,
+    MicLostError,
     MicPermissionError,
 )
 from vox.hotkeys import (
@@ -64,6 +65,10 @@ from vox.settings import (
 )
 
 logger = logging.getLogger("vox.daemon")
+
+HEARING_POLL_SECONDS = 0.01
+DELIVERY_GRACE_SECONDS = 10.0
+"""How long shutdown waits for a Dictation being delivered before closing the mic."""
 
 
 class DaemonAlreadyRunningError(Exception):
@@ -135,6 +140,11 @@ class Daemon:
         self.last_text = ""
         """The text of the last Dictation."""
         self._mic_open = False
+        self._listening = False
+        """Whether the on-screen "listening" is up (real audio has arrived)."""
+        self._watching: asyncio.Task[None] | None = None
+        self._deliveries = 0
+        """Dictations being delivered now: the mic closes only after they finish."""
         self.settings.subscribe(self._announce_agent_change)
         self._keys = self._key_machine()
         self._key_queue: asyncio.Queue[tuple[str, bool]] | None = None
@@ -153,17 +163,50 @@ class Daemon:
         if self.dictation_id:
             raise ProtocolError(ErrorKind.MIC_BUSY)
         self.open_mic()
-        self.dictation_id = uuid4().hex[:8]
-        self.engine.audio_in.start()
+        self._start_capture()
+        dictation_id = self.dictation_id = uuid4().hex[:8]
+        if self.engine.audio_in.hearing() or self._loop is None:
+            self._show_listening()
+        else:
+            self._watching = asyncio.create_task(self._show_when_heard(dictation_id))
+        return dictation_id
+
+    def _start_capture(self) -> None:
+        """Start keeping audio; a mic lost to sleep or a device change is reopened."""
+        audio_in = self.engine.audio_in
+        try:
+            audio_in.start()
+        except MicLostError:
+            logger.info("mic lost; reopening the audio system")
+            try:
+                audio_in.recover()
+            except MicPermissionError as error:
+                raise ProtocolError(ErrorKind.MIC_PERMISSION_NEEDED) from error
+            audio_in.start()
+
+    def _hide_listening(self) -> None:
+        if self._listening:
+            self._listening = False
+            self.engine.display.indicator(False)
+
+    def _show_listening(self) -> None:
+        self._listening = True
         self.engine.display.indicator(True)
         self.engine.display.play(Cue.START)
-        return self.dictation_id
+
+    async def _show_when_heard(self, dictation_id: str) -> None:
+        """Show "listening" once real audio arrives, if the Dictation still runs."""
+        while self.dictation_id == dictation_id:
+            if self.engine.audio_in.hearing():
+                self._show_listening()
+                return
+            await asyncio.sleep(HEARING_POLL_SECONDS)
 
     def cancel_dictation(self) -> None:
         """Drop the running Dictation and what it heard."""
         self.dictation_id = None
         self.engine.audio_in.stop()
-        self.engine.display.indicator(False)
+        self._hide_listening()
         while self.engine.audio_in.read():
             pass
 
@@ -174,9 +217,20 @@ class Daemon:
             raise ProtocolError(ErrorKind.INVALID_REQUEST, "No Dictation is running.")
         engine = self.engine
         began = engine.clock.now()
+        self._deliveries += 1
+        try:
+            return await self._deliver(dictation_id, began)
+        finally:
+            self._deliveries -= 1
+
+    async def _deliver(self, dictation_id: str, began: datetime) -> tuple[str, str]:
+        engine = self.engine
+        # A Bluetooth mic still delivers its last words after the key is up.
+        if delay := engine.audio_in.delivery_delay():
+            await asyncio.sleep(delay)
         engine.audio_in.stop()
         self.dictation_id = None
-        engine.display.indicator(False)  # the mic is no longer listening
+        self._hide_listening()  # the mic is no longer listening
         chunks = []
         while chunk := engine.audio_in.read():
             chunks.append(chunk)
@@ -242,12 +296,16 @@ class Daemon:
             case Finish(mode=Mode.AGENT):
                 self.cancel_dictation()  # agent Dictations arrive with the Inbox
             case Finish(mode=mode):
-                _, text = await self.end_dictation()
-                if not text:
-                    self.engine.display.notice("vox heard nothing")
-                    return
-                enter = mode is Mode.PASTE_AND_ENTER
-                await asyncio.to_thread(self.engine.paste.paste, text, enter=enter)
+                self._deliveries += 1  # the mic stays open until the paste is out
+                try:
+                    _, text = await self.end_dictation()
+                    if not text:
+                        self.engine.display.notice("vox heard nothing")
+                        return
+                    enter = mode is Mode.PASTE_AND_ENTER
+                    await asyncio.to_thread(self.engine.paste.paste, text, enter=enter)
+                finally:
+                    self._deliveries -= 1
 
     def _announce_agent_change(self, event: ChangeEvent) -> None:
         """Show the person a setting an agent changed; nothing is spoken."""
@@ -313,6 +371,7 @@ class Daemon:
         finally:
             unsubscribe_keys()
             self.engine.hotkeys.stop()
+            await self._finish_deliveries()
             watcher.cancel()
             keys_task.cancel()
             self.engine.display.close()
@@ -325,6 +384,13 @@ class Daemon:
             logger.info("daemon stopped")
             unsubscribe()
             log.close()
+
+    async def _finish_deliveries(self) -> None:
+        """Let a Dictation being delivered finish before the mic closes."""
+        waited = 0.0
+        while self._deliveries and waited < DELIVERY_GRACE_SECONDS:
+            await asyncio.sleep(HEARING_POLL_SECONDS)
+            waited += HEARING_POLL_SECONDS
 
     async def _watch_updates(self) -> None:
         while True:

@@ -120,6 +120,17 @@ the modifiers, `space` and `f1`..`f12`) is refused `invalid_setting`.
 Without Accessibility the Daemon still runs: it shows a notice saying how to grant it
 and the hotkeys stay off. That is the `accessibility_permission_needed` error kind.
 
+## The mic across Bluetooth, sleep and device changes
+
+The mic opens once at Daemon start and stays open between Dictations; it closes only
+at shutdown, after any Dictation being delivered is done. The on-screen indicator and
+start sound come once real audio arrives, not while the mic still sends silence. On a
+Bluetooth mic only, recording goes on after key release for that mic's delivery delay
+(the latency macOS reports for it, read once per device, 0.2 s when it reports none);
+other mics get no wait. After the Mac sleeps or the input device changes the next
+Dictation reopens the audio system by itself; with no mic to be had it fails
+`mic_permission_needed`.
+
 ## Privacy and reports
 
 `vox status --json` gains `update_available` (a newer released version, or `null`) from
