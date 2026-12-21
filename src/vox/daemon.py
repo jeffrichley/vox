@@ -33,8 +33,6 @@ from vox.engine import (
     Cue,
     Engine,
     HarnessAdapter,
-    MicLostError,
-    MicPermissionError,
     SpeechError,
 )
 from vox.hotkeys import (
@@ -48,6 +46,8 @@ from vox.hotkeys import (
     Pick,
     parse_chord,
 )
+from vox.listening import AnswerListener
+from vox.mic import Mic
 from vox.mute import MuteState
 from vox.protocol import (
     AskArgs,
@@ -93,7 +93,7 @@ from vox.settings import (
     SettingsStore,
     default_path,
 )
-from vox.speaker import Speaker, Utterance
+from vox.speaker import Speaker, SpeakerHooks, Utterance
 
 logger = logging.getLogger("vox.daemon")
 
@@ -107,11 +107,6 @@ class DaemonAlreadyRunningError(Exception):
 
 
 T = TypeVar("T")
-
-LISTEN_POLL_SECONDS = 0.05
-LISTEN_WINDOW = 0.5
-"""Seconds of the newest audio the voice detector judges at a time."""
-LISTEN_WINDOW_BYTES = int(LISTEN_WINDOW * SAMPLE_RATE) * 2
 
 Handler = Callable[["Daemon", Any], Awaitable[Reply]]
 
@@ -197,30 +192,41 @@ class Daemon:
         """The ID of the hand Dictation running now, if any."""
         self.last_text = ""
         """The text of the last Dictation."""
-        self._mic_open = False
         self._indicator_up = False
         """Whether the on-screen "listening" is up (real audio has arrived)."""
         self._watching: asyncio.Task[None] | None = None
         self._deliveries = 0
         """Dictations being delivered now: the mic closes only after they finish."""
-        self._listening: str | None = None
-        """The ID of the open-mic Question whose answer the mic is listening for."""
         self.agents = AgentStore((home or endpoint.path.parent) / "agents.sqlite3")
         """Registered agents and their Inboxes."""
         self.mute = MuteState(home or endpoint.path.parent)
         """Whether every agent is silenced; state kept across restarts, not a setting."""
+        self.mic = Mic(engine.audio_in)
+        """The mic's lifecycle: open, closed while vox speaks, reopened after."""
+        self.answers = AnswerListener(
+            engine,
+            self.settings,
+            self.agents,
+            self.mic,
+            dictating=lambda: self.dictation_id is not None,
+            clean=self.clean,
+            answer=self.answer_question,
+        )
+        """Hears the answer to an open-mic Question."""
         self.speaker = Speaker(
             engine.speech_out,
-            voice=self.require_voice,
-            dictating=lambda: self.dictation_id is not None,
-            mic_off=self._close_mic,
-            mic_on=self._reopen_mic,
-            on_error=self._speech_failed,
-            order=lambda: self.settings.current.speaking.order,
-            focused=self._focused_agent,
-            on_start=self._started_speaking,
-            on_end=self._stopped_speaking,
-            listen=self._listen_for_answer,
+            SpeakerHooks(
+                voice=self.require_voice,
+                dictating=lambda: self.dictation_id is not None,
+                mic_off=self.mic.close,
+                mic_on=self.mic.reopen,
+                on_error=self._speech_failed,
+                order=lambda: self.settings.current.speaking.order,
+                focused=self._focused_agent,
+                on_start=self._started_speaking,
+                on_end=self._stopped_speaking,
+                listen=self.answers.listen,
+            ),
         )
         """Speaks what agents say, one reply at a time."""
         self._waiters: dict[str, set[asyncio.Event]] = {}
@@ -252,28 +258,15 @@ class Daemon:
         if self.dictation_id:
             raise ProtocolError(ErrorKind.MIC_BUSY)
         self.speaker.cut()  # first: silence is the only thing the person waits on
-        self._listening = None
-        self.open_mic()
-        self._start_capture()
+        self.answers.give_up_the_mic()
+        self.mic.open()
+        self.mic.start_capture()
         dictation_id = self.dictation_id = uuid4().hex[:8]
         if self.engine.audio_in.hearing() or self._loop is None:
             self._show_listening()
         else:
             self._watching = asyncio.create_task(self._show_when_heard(dictation_id))
         return dictation_id
-
-    def _start_capture(self) -> None:
-        """Start keeping audio; a mic lost to sleep or a device change is reopened."""
-        audio_in = self.engine.audio_in
-        try:
-            audio_in.start()
-        except MicLostError:
-            logger.info("mic lost; reopening the audio system")
-            try:
-                audio_in.recover()
-            except MicPermissionError as error:
-                raise ProtocolError(ErrorKind.MIC_PERMISSION_NEEDED) from error
-            audio_in.start()
 
     def _hide_listening(self) -> None:
         if self._indicator_up:
@@ -423,84 +416,6 @@ class Daemon:
 
     def _stopped_speaking(self, utterance: Utterance) -> None:
         self.note_spoke(utterance.agent_id, utterance.kind)
-
-    async def _listen_for_answer(self, spoken: Utterance) -> None:
-        """Hear the answer to the open-mic Question just spoken, then deliver it.
-
-        Ends with the answer after `answer_silence_seconds` of quiet; closes with the
-        Question still pending when nobody speaks for `open_mic_silence_seconds` (0:
-        never) or a dictation key takes the mic.
-        """
-        question = next(
-            (q for q in self.agents.pending_questions() if q.id == spoken.question_id),
-            None,
-        )
-        if question is None or self.dictation_id:
-            return
-        try:
-            self.open_mic()
-        except ProtocolError as error:
-            self.engine.display.notice(error.message)
-            return
-        engine = self.engine
-        self._listening = question.id
-        engine.audio_in.start()
-        engine.display.indicator(True)
-        engine.display.play(Cue.START)
-        try:
-            audio = await self._hear_answer(question.id)
-        finally:
-            if self._listening == question.id:  # ended here, not taken by a key
-                self._listening = None
-                engine.audio_in.stop()
-                engine.display.indicator(False)
-        if audio is None:
-            return  # nobody spoke, or a key took the mic: the Question stays pending
-        text = await self._transcribe(audio)
-        if not text:
-            engine.display.notice("vox heard nothing; the Question is still open")
-            return
-        await self.answer_question(question, text)
-
-    async def _hear_answer(self, question_id: str) -> bytes | None:
-        """What the mic hears until the answer ends; None if it never came."""
-        engine, loop = self.engine, asyncio.get_running_loop()
-        audio = bytearray()
-        began = last_speech = loop.time()
-        heard = False
-        while self._listening == question_id:
-            await asyncio.sleep(LISTEN_POLL_SECONDS)
-            settings = self.settings.current.questions
-            audio += engine.audio_in.read()
-            tail = bytes(audio[-LISTEN_WINDOW_BYTES:])
-            speaking = bool(tail) and await asyncio.to_thread(
-                engine.voice_detector.has_speech, tail
-            )
-            if self._listening != question_id:
-                return None
-            now = loop.time()
-            if speaking:
-                heard, last_speech = True, now
-            elif heard:
-                # The window still holds the last half second of speech.
-                if now - last_speech >= max(
-                    0.0, settings.answer_silence_seconds - LISTEN_WINDOW
-                ):
-                    return bytes(audio)
-            elif settings.open_mic_silence_seconds and (
-                now - began >= settings.open_mic_silence_seconds
-            ):
-                engine.display.notice("Nobody answered; the Question is still open")
-                return None
-        return None
-
-    async def _transcribe(self, audio: bytes) -> str:
-        """The cleaned text spoken in `audio`; empty if nobody spoke."""
-        speech = await asyncio.to_thread(self.engine.voice_detector.speech_only, audio)
-        if not speech:
-            return ""
-        text = await asyncio.to_thread(self.engine.speech_to_text.transcribe, speech)
-        return self.clean(text)
 
     def _asking(self) -> dict[str, str]:
         """Each agent with a Question waiting, to the text of its oldest."""
@@ -791,16 +706,6 @@ class Daemon:
     def _speech_failed(self, why: str) -> None:
         self.engine.display.notice(f"vox could not speak: {why}")
 
-    def _close_mic(self) -> None:
-        """Close the mic while vox speaks, so there is no echo to cancel."""
-        if self._mic_open:
-            self.engine.audio_in.close()
-            self._mic_open = False
-
-    def _reopen_mic(self) -> None:
-        with contextlib.suppress(ProtocolError):  # a Dictation retries the permission
-            self.open_mic()
-
     def _prepare_voice(self) -> None:
         """Get the voice ready in the background; a failure is a notice, not a crash."""
         try:
@@ -818,16 +723,6 @@ class Daemon:
     def _voice_changed(self, event: ChangeEvent) -> None:
         if event.key in ("speaking.voice", "speaking.voice_file") and self._loop:
             self.submit(asyncio.to_thread(self._prepare_voice))
-
-    def open_mic(self) -> None:
-        """Open the mic if it is not open; raises ProtocolError without permission."""
-        if self._mic_open:
-            return
-        try:
-            self.engine.audio_in.open()
-        except MicPermissionError as error:
-            raise ProtocolError(ErrorKind.MIC_PERMISSION_NEEDED) from error
-        self._mic_open = True
 
     def clean(self, text: str) -> str:
         """`text` cleaned up as the `[engine]` settings say (read fresh each time)."""
@@ -871,7 +766,7 @@ class Daemon:
             await asyncio.to_thread(self.engine.speech_to_text.prepare)
             # A Dictation retries, so granting the permission later works.
             with contextlib.suppress(ProtocolError):
-                self.open_mic()
+                self.mic.open()
             self._start_hotkeys()
             if on_ready:
                 on_ready()
@@ -890,8 +785,7 @@ class Daemon:
             server.close()
             await server.wait_closed()
             self.endpoint.cleanup()
-            if self._mic_open:
-                self.engine.audio_in.close()
+            self.mic.close()
             self.agents.close()
             logger.info("daemon stopped")
             unsubscribe()
