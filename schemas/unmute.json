@@ -1,0 +1,26 @@
+{
+  "description": "Whether every agent is muted now.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "muted": {
+      "title": "Muted",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "muted"
+  ],
+  "title": "MuteReply",
+  "type": "object"
+}

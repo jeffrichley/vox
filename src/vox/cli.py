@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tomllib
 from importlib.metadata import version
 from pathlib import Path
@@ -15,6 +16,7 @@ import typer
 from rich.console import Console
 
 from vox import client, logs, report, updates
+from vox.adapters import claude_code, codex, copilot, cursor
 from vox.connection import Endpoint, vox_home
 from vox.daemon import Daemon, DaemonAlreadyRunningError
 from vox.engine import Engine, SystemClock
@@ -29,6 +31,8 @@ agent_app = typer.Typer(help="Register agent sessions with the Daemon.")
 app.add_typer(agent_app, name="agent")
 install_app = typer.Typer(help="Install vox into an agent harness.")
 app.add_typer(install_app, name="install")
+hook_app = typer.Typer(help="The hooks a harness runs; not for typing.", hidden=True)
+app.add_typer(hook_app, name="hook")
 console = Console()
 err_console = Console(stderr=True)
 
@@ -271,6 +275,58 @@ def inbox(
 
 
 @app.command()
+def say(
+    text: Annotated[str, typer.Argument(help="A short update, a sentence or two.")],
+    agent: AgentOption,
+    *,
+    as_json: JsonFlag = False,
+) -> None:
+    """Say a short update aloud, with the agent's name first; prints its ID at once."""
+    reply = request("say", as_json, {"agent": agent, "text": text})
+    if as_json:
+        typer.echo(json.dumps(reply))
+        return
+    console.print(reply["id"] + (" (muted, not spoken)" if reply["dropped"] else ""))
+
+
+@app.command()
+def mute(*, as_json: JsonFlag = False) -> None:
+    """Silence every agent. Updates sent while muted are dropped."""
+    reply = request("mute", as_json)
+    typer.echo(
+        json.dumps(reply) if as_json else "Muted. `vox unmute` turns speech back on."
+    )
+
+
+@app.command()
+def unmute(*, as_json: JsonFlag = False) -> None:
+    """Let agents speak again. Only you can: agents have no such tool."""
+    reply = request("unmute", as_json)
+    typer.echo(json.dumps(reply) if as_json else "Unmuted.")
+
+
+@install_app.command(name="claude-code")
+def install_claude_code() -> None:
+    """Install the vox plugin into Claude Code: sessions register and hear you."""
+    root = vox_home() / "claude-code-plugin"
+    try:
+        claude_code.install(
+            root, vox=claude_code.vox_executable(), version=version("vox-core")
+        )
+    except claude_code.InstallError as error:
+        err_console.print(str(error), soft_wrap=True)
+        raise typer.Exit(code=1) from error
+    console.print("Installed the vox plugin; new Claude Code sessions pick it up.")
+
+
+@hook_app.command(name="claude-code")
+def hook_claude_code(step: str) -> None:
+    """Run one Claude Code hook step (`start` or `wait`); the event JSON is on stdin."""
+    code = claude_code.run_hook(step, sys.stdin, sys.stderr, sys.stdout)
+    raise typer.Exit(code=code)
+
+
+@app.command()
 def ask(
     text: Annotated[str, typer.Argument(help="The Question, one or two sentences.")],
     agent: AgentOption,
@@ -292,6 +348,48 @@ def cancel(question: str, *, as_json: JsonFlag = False) -> None:
     reply = request("cancel", as_json, {"question": question})
     if as_json:
         typer.echo(json.dumps(reply))
+
+
+@install_app.command(name="codex")
+def install_codex() -> None:
+    """Install the hooks that register Codex sessions with vox."""
+    path = codex.install_hooks(codex.codex_home(), codex.vox_program())
+    console.print(f"Installed vox hooks in {path}", markup=False, soft_wrap=True)
+    console.print(
+        "Open `/hooks` in Codex once to trust them. A message spoken to a Codex "
+        "session that is working waits for its turn to end.",
+        markup=False,
+        soft_wrap=True,
+    )
+
+
+@app.command(name="codex-hook", hidden=True)
+def codex_hook(event: str) -> None:
+    """Run by Codex's hooks (`session-start`, `session-end`); never fails Codex."""
+    with contextlib.suppress(Exception):  # a hook must not break the Codex session
+        _run_codex_hook(event)
+
+
+def _run_codex_hook(event: str) -> None:
+    payload = json.loads(sys.stdin.read() or "{}")
+    session = payload.get("session_id") or os.environ.get("CODEX_THREAD_ID")
+    if not session:
+        return
+    try:
+        reply = client.call(
+            "register",
+            {
+                "session": session,
+                "harness": codex.HARNESS,
+                "folder": payload.get("cwd") or os.getcwd(),
+                "tty": codex.session_tty(os.getppid()),
+                "env": codex.terminal_env(dict(os.environ)),
+            },
+        )
+        if event == "session-end":
+            client.call("unregister", {"agent": reply["agent_id"]})
+    except ProtocolError:
+        return  # no Daemon, or agents are not allowed: Codex runs on without vox
 
 
 def _show(value: object) -> str:
@@ -367,3 +465,50 @@ def config_edit(*, as_json: JsonFlag = False) -> None:
             soft_wrap=True,
         )
         raise typer.Exit(code=1)
+
+
+HomeOption = Annotated[
+    Path | None, typer.Option("--home", help="The harness's config folder.")
+]
+
+
+@install_app.command(name="copilot")
+def install_copilot(home: HomeOption = None) -> None:
+    """Install the Copilot CLI hooks (preview): sessions register, the agent waits in a background shell."""
+    path = copilot.install(home)
+    console.print(f"Installed Copilot CLI hooks (preview): {path}", markup=False)
+
+
+@install_app.command(name="cursor")
+def install_cursor(home: HomeOption = None) -> None:
+    """Install the Cursor hooks and MCP server (preview): sessions register, the agent waits over MCP."""
+    hooks_path, mcp_path = cursor.install(home)
+    console.print(
+        f"Installed Cursor hooks and MCP server (preview): {hooks_path}, {mcp_path}",
+        markup=False,
+    )
+
+
+def _run_hook(handlers: dict[str, Any], event: str) -> None:
+    """Read the harness's JSON from stdin, run its handler, print the JSON reply."""
+    if event not in handlers:
+        raise typer.BadParameter(f"event is one of: {', '.join(handlers)}")
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    reply = handlers[event](payload if isinstance(payload, dict) else {})
+    if reply:
+        typer.echo(json.dumps(reply))
+
+
+@hook_app.command(name="copilot")
+def hook_copilot(event: str) -> None:
+    """Copilot CLI hook: `start` or `end`."""
+    _run_hook({"start": copilot.session_start, "end": copilot.session_end}, event)
+
+
+@hook_app.command(name="cursor")
+def hook_cursor(event: str) -> None:
+    """Cursor hook: `start` or `end`."""
+    _run_hook({"start": cursor.session_start, "end": cursor.session_end}, event)

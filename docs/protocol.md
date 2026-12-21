@@ -215,3 +215,23 @@ operation answers `internal_error`; the crash report is written to the Daemon's 
 folder (type and frames, no message). `vox report [--output FILE]` is local only, with
 no protocol operation: it zips the version, OS, settings, logs without `debug` lines
 and crash reports.
+
+## Speaking: `say`, `mute`, `unmute`
+
+`vox say --agent <id> "<text>"` (MCP `vox_say`) returns an `id` at once and queues the
+update to be spoken, the agent's name first. Replies play one at a time, wait while
+the person is dictating, and the mic is closed while vox speaks. `text` is at most 500
+characters. `dropped` is true when the update will never be heard: the person has muted
+speech, or `speaking.enabled` is off. Needs agents allowed, like every agent call.
+
+`vox mute` (MCP `vox_mute`) silences every agent: what plays stops and what waits is
+dropped; updates sent while muted are dropped, not played later. `vox unmute` is the
+person's command only: there is **no** `vox_unmute` MCP tool. Mute is state kept across
+restarts, not a setting, so `config set` cannot reach it. `vox status` shows it as
+`muted`. Schemas: [`say.json`](../schemas/say.json), [`say_args.json`](../schemas/say_args.json),
+[`mute.json`](../schemas/mute.json), [`unmute.json`](../schemas/unmute.json).
+
+```json
+{"protocol": 1, "ok": true, "id": "9c1d0e2a", "dropped": false}
+{"protocol": 1, "ok": true, "muted": true}
+```

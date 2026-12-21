@@ -1,0 +1,143 @@
+import json
+import wave
+from pathlib import Path
+
+import pytest
+from bench import (
+    LONG,
+    SHORT,
+    compare,
+    load_clips,
+    misses,
+    percentile,
+    summarise,
+    word_error_rate,
+)
+from bench.__main__ import Rig, app, measure
+from typer.testing import CliRunner
+
+from tests.helpers import FakeSpeechToText, FakeVoiceDetector
+
+COMMITTED = Path(__file__).parent.parent / "bench" / "clips"
+
+
+def write_wav(
+    path: Path, seconds: float, rate: int = 16_000, channels: int = 1
+) -> None:
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(channels)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(b"\x01\x00" * int(seconds * rate) * channels)
+
+
+def make_set(folder: Path, **clips: float) -> Path:
+    for name, seconds in clips.items():
+        write_wav(folder / f"{name}.wav", seconds)
+    (folder / "manifest.json").write_text(
+        json.dumps({f"{name}.wav": f"words of {name}" for name in clips})
+    )
+    return folder
+
+
+def result(short_p50: float = 100, long_p90: float = 500) -> dict:
+    return {
+        "buckets": {
+            SHORT: {"n": 3, "p50": short_p50, "p90": 200},
+            LONG: {"n": 3, "p50": 400, "p90": long_p90},
+        }
+    }
+
+
+def test_the_committed_synthetic_set_has_known_text_in_both_buckets() -> None:
+    clips = load_clips(COMMITTED)
+    assert all(clip.text for clip in clips)
+    assert {clip.bucket for clip in clips} == {SHORT, LONG}
+
+
+def test_clips_are_bucketed_by_length_in_manifest_order(tmp_path: Path) -> None:
+    clips = load_clips(make_set(tmp_path, a=19.9, b=20.5))
+    assert [(c.name, c.bucket) for c in clips] == [("a.wav", SHORT), ("b.wav", LONG)]
+    assert clips[0].text == "words of a"
+
+
+def test_a_clip_in_the_wrong_format_is_refused_before_timing(tmp_path: Path) -> None:
+    write_wav(tmp_path / "x.wav", 1, rate=44_100)
+    (tmp_path / "manifest.json").write_text('{"x.wav": "hi"}')
+    with pytest.raises(ValueError, match="16 kHz"):
+        load_clips(tmp_path)
+
+
+def test_a_clip_past_forty_seconds_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="longer"):
+        load_clips(make_set(tmp_path, x=41))
+
+
+def test_percentiles_interpolate_between_ranks() -> None:
+    assert percentile([10, 20, 30, 40, 50], 0.5) == 30
+    assert percentile([0, 100], 0.9) == 90
+    assert percentile([7], 0.9) == 7
+
+
+def test_word_error_rate_counts_edits_ignoring_case_and_punctuation() -> None:
+    assert word_error_rate("Hello there, world.", "hello there world") == 0
+    assert word_error_rate("one two three four", "one too three") == 0.5
+
+
+def test_summarise_gives_count_p50_p90_and_skips_empty_buckets() -> None:
+    out = summarise({SHORT: [10, 20, 30], LONG: []})
+    assert out == {SHORT: {"n": 3, "p50": 20, "p90": 28}}
+
+
+def test_compare_flags_a_bucket_over_twenty_five_percent_slower() -> None:
+    assert compare(result(100), result(126), 0.25)
+    assert not compare(result(100), result(125), 0.25)
+
+
+def test_compare_ignores_a_bucket_the_base_did_not_measure() -> None:
+    assert not compare({"buckets": {}}, result(999), 0.25)
+
+
+def test_the_absolute_bars_are_the_specs() -> None:
+    assert not misses(result(150, 600))
+    assert len(misses(result(151, 601))) == 2
+
+
+def test_a_bucket_with_no_clips_misses_its_bar() -> None:
+    assert misses({"buckets": {}})
+
+
+def test_the_cli_exits_one_when_head_is_slower_than_base(tmp_path: Path) -> None:
+    base, head = tmp_path / "base.json", tmp_path / "head.json"
+    base.write_text(json.dumps(result(100)))
+    head.write_text(json.dumps(result(200)))
+    runner = CliRunner()
+    assert runner.invoke(app, ["compare", str(base), str(head)]).exit_code == 1
+    assert runner.invoke(app, ["compare", str(base), str(base)]).exit_code == 0
+
+
+def test_the_cli_exits_one_when_a_bar_is_missed(tmp_path: Path) -> None:
+    good, bad = tmp_path / "good.json", tmp_path / "bad.json"
+    good.write_text(json.dumps(result(100, 500)))
+    bad.write_text(json.dumps(result(100, 900)))
+    runner = CliRunner()
+    assert runner.invoke(app, ["bars", str(good)]).exit_code == 0
+    assert runner.invoke(app, ["bars", str(bad)]).exit_code == 1
+
+
+def test_a_replay_runs_the_whole_daemon_path_and_times_to_the_paste(
+    tmp_path: Path, vox_home: Path
+) -> None:
+    stt = FakeSpeechToText(text="words of a")
+    rig = Rig(FakeVoiceDetector(), stt, vox_home)
+    rig.start()
+    try:
+        out = measure(rig, load_clips(make_set(tmp_path, a=1.0, b=21.0)), 2, str)
+    finally:
+        rig.stop()
+    assert stt.prepared == 1
+    assert out["startup_ms"] > 0
+    assert out["buckets"][SHORT]["n"] == 2
+    assert out["buckets"][LONG]["n"] == 2
+    assert out["clips"]["a.wav"]["word_error_rate"] == 0
+    assert len(stt.heard[-1]) == 21 * 16_000 * 2

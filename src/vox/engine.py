@@ -83,15 +83,35 @@ class SpeechToText(Protocol):
         ...
 
 
-class SpeechOut(Protocol):
-    """Speaks a Voice reply."""
+class SpeechError(Exception):
+    """A reply could not be spoken: no speech program, no voice, or it failed."""
 
-    def speak(self, text: str) -> None:
-        """Speak `text`."""
+
+class SpeechOut(Protocol):
+    """Speaks a Voice reply. Swappable: the real one runs Pocket TTS's Rust program."""
+
+    def prepare(self, voice: str) -> None:
+        """Get the speech program and `voice` ready, downloading what is missing.
+
+        `voice` is a stock name or the path of a saved voice file. Called at Daemon
+        start and when the voice changes, so the first play is not slow. Raises
+        SpeechError if the program cannot run here.
+        """
+        ...
+
+    def speak(self, text: str, voice: str) -> None:
+        """Speak `text` in `voice`, returning when it ends or `stop` cuts it off.
+
+        Called on a worker thread. Raises SpeechError if it could not speak.
+        """
         ...
 
     def stop(self) -> None:
-        """Cut speech off."""
+        """Cut speech off at once; safe from any thread, and with nothing playing."""
+        ...
+
+    def close(self) -> None:
+        """Shut the speech program down."""
         ...
 
 
@@ -319,11 +339,12 @@ class Engine:
 
     @classmethod
     def default(cls) -> "Engine":
-        """The real Engine: clock, mic, voice detection and speech-to-text; rest unbuilt."""
+        """The real Engine: clock, mic, voice detection, speech-to-text and speech output."""
         # Imported here so the real parts' libraries load only when the Engine is built.
         from vox.adapters import harness_adapters  # noqa: PLC0415
         from vox.audio import SoundDeviceAudioIn  # noqa: PLC0415
         from vox.connection import vox_home  # noqa: PLC0415
+        from vox.pocket import PocketSpeechOut  # noqa: PLC0415
         from vox.processes import PsProcesses  # noqa: PLC0415
         from vox.speech import SherpaSpeechToText, SherpaVoiceDetector  # noqa: PLC0415
         from vox.terminals import terminal_adapters  # noqa: PLC0415
@@ -351,7 +372,7 @@ class Engine:
             audio_in=SoundDeviceAudioIn(),
             voice_detector=SherpaVoiceDetector(models),
             speech_to_text=SherpaSpeechToText(models),
-            speech_out=unbuilt,  # type: ignore[arg-type]  # placeholder until built
+            speech_out=PocketSpeechOut(vox_home() / "speech"),
             paste=paste,
             hotkeys=hotkeys,
             display=display,

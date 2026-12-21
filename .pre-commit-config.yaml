@@ -8,6 +8,7 @@ repos:
     rev: v6.0.0
     hooks:
       - id: check-added-large-files
+        exclude: ^bench/clips/  # the synthetic clip set: audio, a few MB in all
       - id: check-merge-conflict
       - id: trailing-whitespace
       - id: end-of-file-fixer

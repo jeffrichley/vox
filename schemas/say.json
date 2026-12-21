@@ -1,0 +1,31 @@
+{
+  "description": "The update was taken; `dropped` is true if it will not be heard (muted or off).",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "dropped": {
+      "default": false,
+      "title": "Dropped",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "title": "SayReply",
+  "type": "object"
+}

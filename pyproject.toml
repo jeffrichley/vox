@@ -5,6 +5,7 @@ description = "Local voice dictation: speak, transcribe, type the text"
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=2.4.0",
+    "numpy>=2",
     "pydantic>=2.14.4",
     "pyobjc-framework-applicationservices>=12 ; sys_platform == 'darwin'",
     "pyobjc-framework-cocoa>=12 ; sys_platform == 'darwin'",
@@ -98,6 +99,8 @@ convention = "google"
 [tool.ruff.lint.per-file-ignores]
 # Tests are held to the short set: what is wrong (F, E, B), what is stale (UP, I), and
 # no more. A test's name is its docstring.
+# The bench's doubles implement the Engine protocols, which document each method.
+"bench/**" = ["D102", "D107"]
 "**/tests/**" = ["N", "Q", "SIM", "C90", "ARG", "TID", "PL", "PERF", "D", "ANN", "RUF"]
 
 [tool.mypy]
@@ -134,6 +137,7 @@ branch = true
 omit = [
     "src/vox/audio.py",
     "src/vox/speech.py",
+    "src/vox/pocket.py",
     "src/vox/mac.py",
     "src/vox/mac_panel.py",
 ]
