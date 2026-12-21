@@ -39,3 +39,11 @@ _Avoid_: Queue, mailbox
 **Question**:
 Something an agent asks the person, which waits until the person answers, the agent withdraws it, or it times out.
 _Avoid_: Request, prompt, ask (as a noun)
+
+**Harness adapter**:
+The piece of vox for one agent harness that registers its sessions with the **Daemon** and delivers their **Inbox** messages.
+_Avoid_: Integration, plugin, connector (for the general idea)
+
+**Terminal adapter**:
+The piece of vox for one terminal that tells the **Daemon** which agent is in focus.
+_Avoid_: Integration, focus provider
