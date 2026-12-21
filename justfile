@@ -5,7 +5,7 @@ set shell := ["sh", "-cu"]
 # `just check` is the gate. People, agents and CI run this one recipe, in this order,
 # and each step fails the whole. The workflow names no tool this file does not, which is
 # what makes green here mean green in CI.
-check: lint format-check typecheck vulture test
+check: lint format-check typecheck vulture schemas-check test
 
 # The auto-fixing half of the gate.
 fix: lint-fix format
@@ -39,6 +39,14 @@ vulture:
 # each builds its own session fixtures, and one per core swamps a big machine.
 test:
     uv run pytest -q -n 4 --cov --cov-report=term
+
+# Regenerate the protocol's JSON Schemas from the code.
+schemas:
+    uv run python -m vox.schemas
+
+# Fail when the checked-in schemas differ from the code's.
+schemas-check:
+    uv run python -m vox.schemas --check
 
 # --- Not the gate -----------------------------------------------------------------
 

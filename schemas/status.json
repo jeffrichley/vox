@@ -1,0 +1,70 @@
+{
+  "$defs": {
+    "DaemonInfo": {
+      "description": "Which Daemon answered.",
+      "properties": {
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "pid": {
+          "title": "Pid",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "pid"
+      ],
+      "title": "DaemonInfo",
+      "type": "object"
+    }
+  },
+  "description": "The Daemon's state: Daemon, mic, mute and pending Questions.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "daemon": {
+      "$ref": "#/$defs/DaemonInfo"
+    },
+    "uptime_seconds": {
+      "title": "Uptime Seconds",
+      "type": "integer"
+    },
+    "mic": {
+      "enum": [
+        "idle",
+        "recording"
+      ],
+      "title": "Mic",
+      "type": "string"
+    },
+    "muted": {
+      "title": "Muted",
+      "type": "boolean"
+    },
+    "pending_questions": {
+      "title": "Pending Questions",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "daemon",
+    "uptime_seconds",
+    "mic",
+    "muted",
+    "pending_questions"
+  ],
+  "title": "StatusReply",
+  "type": "object"
+}

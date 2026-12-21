@@ -1,0 +1,59 @@
+{
+  "$defs": {
+    "ErrorBody": {
+      "description": "What went wrong and how to fix it.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ErrorKind"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "title": "ErrorBody",
+      "type": "object"
+    },
+    "ErrorKind": {
+      "description": "Every error a Surface can see; each has a message that says how to fix it.",
+      "enum": [
+        "daemon_not_running",
+        "agents_not_allowed",
+        "mic_permission_needed",
+        "mic_busy",
+        "unknown_agent",
+        "unknown_question",
+        "invalid_request"
+      ],
+      "title": "ErrorKind",
+      "type": "string"
+    }
+  },
+  "description": "The reply to a request that failed.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": false,
+      "default": false,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "error": {
+      "$ref": "#/$defs/ErrorBody"
+    }
+  },
+  "required": [
+    "error"
+  ],
+  "title": "ErrorReply",
+  "type": "object"
+}
