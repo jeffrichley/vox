@@ -239,6 +239,8 @@ class Focus:
     """The tty of the focused pane."""
     pid: int | None = None
     """A process the focus belongs to: the pane's, or the front app's."""
+    folder: str | None = None
+    """The focused pane's working folder, for a terminal that tells no tty."""
 
 
 class TerminalAdapter(Protocol):

@@ -215,3 +215,24 @@ def test_focus_that_fits_several_agents_or_none_finds_no_agent() -> None:
 def test_a_pane_the_terminal_names_is_never_matched_by_app_process() -> None:
     c = agent("c", "c", lineage=(100, 7))
     assert agent_in_focus(Focus("x", pane_id="p9", pid=7), [c]) is None
+
+
+def test_a_terminal_that_tells_only_a_folder_finds_the_one_agent_in_it() -> None:
+    travel = agent("a1", "travel", "/w/travel")
+    pooka = agent("a2", "pooka", "/w/pooka")
+    focus = Focus("ghostty", pane_id="G-1", folder="/w/pooka/")
+    assert agent_in_focus(focus, [travel, pooka]) == pooka
+
+
+def test_two_agents_in_the_focused_folder_leave_focus_to_the_routing_rules() -> None:
+    first = agent("a1", "one", "/w/travel")
+    second = agent("a2", "two", "/w/travel")
+    focus = Focus("ghostty", pane_id="G-1", folder="/w/travel")
+    assert agent_in_focus(focus, [first, second]) is None
+
+
+def test_a_tty_beats_the_folder() -> None:
+    first = agent("a1", "one", "/w/travel", tty="ttys003")
+    second = agent("a2", "two", "/w/travel", tty="ttys004")
+    focus = Focus("iterm2", tty="/dev/ttys004", folder="/w/travel")
+    assert agent_in_focus(focus, [first, second]) == second
