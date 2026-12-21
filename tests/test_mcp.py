@@ -1,4 +1,5 @@
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -8,17 +9,17 @@ from mcp.client import Client
 from mcp.types import CallToolResult, TextContent
 from typer.testing import CliRunner
 
-from tests.helpers import DaemonThread
+from tests.helpers import DaemonThread, FakeEngine
 from vox.cli import app
 from vox.connection import Endpoint
 from vox.daemon import OPERATIONS
 from vox.mcp_surface import build_server
 
 
-def call_tool(name: str) -> CallToolResult:
+def call_tool(name: str, args: dict[str, object] | None = None) -> CallToolResult:
     async def run() -> CallToolResult:
         async with Client(build_server()) as client:
-            return await client.call_tool(name, {})
+            return await client.call_tool(name, args or {})
 
     return anyio.run(run)
 
@@ -72,6 +73,68 @@ def test_it_never_starts_the_daemon(vox_home: Path) -> None:
 
 def test_vox_mcp_is_a_command(cli: CliRunner) -> None:
     assert "mcp" in cli.invoke(app, ["--help"]).output
+
+
+def test_config_list_and_get_match_the_cli_json(
+    cli: CliRunner, daemon: DaemonThread
+) -> None:
+    listed = payload(call_tool("vox_config_list"))
+    assert listed == json.loads(cli.invoke(app, ["config", "list", "--json"]).output)
+    got = payload(call_tool("vox_config_get", {"key": "speaking.voice"}))
+    cli_got = cli.invoke(app, ["config", "get", "speaking.voice", "--json"])
+    assert got == json.loads(cli_got.output)
+
+
+def test_config_set_matches_the_cli_json(cli: CliRunner, daemon: DaemonThread) -> None:
+    result = call_tool("vox_config_set", {"key": "speaking.voice", "value": "alba"})
+    assert not result.is_error
+    cli_set = cli.invoke(app, ["config", "set", "speaking.voice", "alba", "--json"])
+    assert payload(result) == json.loads(cli_set.output)
+    assert daemon.daemon.settings.current.speaking.voice == "alba"
+
+
+def test_the_audit_log_names_the_agent(
+    daemon: DaemonThread, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="vox.settings"):
+        call_tool(
+            "vox_config_set",
+            {"key": "speaking.voice", "value": "alba", "who": "Travel"},
+        )
+    assert "by agent Travel" in caplog.text
+
+
+def test_an_agent_cannot_pose_as_the_person(
+    daemon: DaemonThread, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="vox.settings"):
+        call_tool(
+            "vox_config_set", {"key": "speaking.voice", "value": "alba", "who": "cli"}
+        )
+    assert "by cli" not in caplog.text
+
+
+def test_an_agents_change_shows_a_notice_and_speaks_nothing(
+    daemon: DaemonThread, fakes: FakeEngine
+) -> None:
+    call_tool(
+        "vox_config_set", {"key": "speaking.voice", "value": "alba", "who": "Travel"}
+    )
+    assert fakes.notifier.shown == ["Travel set voice → alba"]
+    assert fakes.speech_out.spoken == []
+
+
+def test_the_persons_change_shows_no_notice(
+    cli: CliRunner, daemon: DaemonThread, fakes: FakeEngine
+) -> None:
+    cli.invoke(app, ["config", "set", "speaking.voice", "alba"])
+    assert fakes.notifier.shown == []
+
+
+def test_a_change_is_global_not_per_agent(daemon: DaemonThread) -> None:
+    call_tool("vox_config_set", {"key": "speaking.voice", "value": "alba", "who": "A"})
+    got = payload(call_tool("vox_config_get", {"key": "speaking.voice", "who": "B"}))
+    assert got["value"] == "alba"
 
 
 def tool_schema(name: str) -> dict[str, Any]:

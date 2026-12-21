@@ -17,6 +17,7 @@ from mcp.server.stdio import stdio_server
 from vox import client
 from vox.daemon import OPERATIONS, Operation
 from vox.protocol import ErrorKind, ProtocolError
+from vox.settings import agent_who
 
 TOOL_PREFIX = "vox_"
 
@@ -45,17 +46,30 @@ async def _list_tools(
     return types.ListToolsResult(tools=[_tool(spec) for spec in OPERATIONS.values()])
 
 
+def _with_who(
+    ctx: ServerRequestContext[Any], op: str, arguments: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """A setting change names the agent that made it; the agent cannot pose as the person."""
+    if op != "config_set":
+        return arguments
+    given = (arguments or {}).get("who")
+    params = ctx.session.client_params
+    name = given if isinstance(given, str) and given else None
+    name = name or (params.client_info.name if params else "an agent")
+    return {**(arguments or {}), "who": agent_who(name)}
+
+
 async def _call_tool(
     ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
 ) -> types.CallToolResult:
-    del ctx
     op = params.name.removeprefix(TOOL_PREFIX)
     try:
         if not params.name.startswith(TOOL_PREFIX) or op not in OPERATIONS:
             raise ProtocolError(
                 ErrorKind.INVALID_REQUEST, f"No tool named `{params.name}`."
             )
-        reply = await asyncio.to_thread(client.call, op, params.arguments)
+        args = _with_who(ctx, op, params.arguments)
+        reply = await asyncio.to_thread(client.call, op, args)
     except ProtocolError as error:
         return _result(error.reply().model_dump_json(), is_error=True)
     return _result(json.dumps(reply), is_error=False)

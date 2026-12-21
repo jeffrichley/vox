@@ -75,6 +75,18 @@
       },
       "title": "Settings Warnings",
       "type": "array"
+    },
+    "update_available": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Update Available"
     }
   },
   "required": [

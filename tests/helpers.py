@@ -108,6 +108,16 @@ class FakePaste:
 
 
 @dataclass
+class FakeNotifier:
+    """Notifier stand-in: records the notices shown."""
+
+    shown: list[str] = field(default_factory=list)
+
+    def notify(self, text: str) -> None:
+        self.shown.append(text)
+
+
+@dataclass
 class FakeHarnessAdapter:
     """Harness adapter stand-in: records what it was asked to do.
 
@@ -159,6 +169,7 @@ class FakeEngine:
     speech_to_text: FakeSpeechToText = field(default_factory=FakeSpeechToText)
     speech_out: FakeSpeechOut = field(default_factory=FakeSpeechOut)
     paste: FakePaste = field(default_factory=FakePaste)
+    notifier: FakeNotifier = field(default_factory=FakeNotifier)
     harness: FakeHarnessAdapter = field(default_factory=FakeHarnessAdapter)
     terminal: FakeTerminalAdapter = field(default_factory=FakeTerminalAdapter)
 
@@ -170,6 +181,7 @@ class FakeEngine:
             speech_to_text=self.speech_to_text,
             speech_out=self.speech_out,
             paste=self.paste,
+            notifier=self.notifier,
             harnesses=[self.harness],
             terminals=[self.terminal],
         )
@@ -193,6 +205,8 @@ class DaemonThread:
             raise TimeoutError("test Daemon did not start")
 
     def stop(self) -> None:
+        if not self._thread.is_alive():
+            return
         self.daemon.stop()
         self._thread.join(timeout=10)
 

@@ -17,6 +17,7 @@ def vox_home(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     home = Path(tempfile.mkdtemp(prefix="vox"))
     monkeypatch.setenv("VOX_HOME", str(home))
     monkeypatch.setenv("VOX_CONFIG_HOME", str(home / "config"))
+    monkeypatch.setenv("VOX_LOG_HOME", str(home / "logs"))
     yield home
     shutil.rmtree(home, ignore_errors=True)
 

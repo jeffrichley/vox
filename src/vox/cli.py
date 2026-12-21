@@ -8,17 +8,19 @@ import shlex
 import subprocess
 import tomllib
 from importlib.metadata import version
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 from rich.console import Console
 
-from vox import client
+from vox import client, logs, report, updates
 from vox.connection import Endpoint, vox_home
 from vox.daemon import Daemon, DaemonAlreadyRunningError
-from vox.engine import Engine
+from vox.engine import Engine, SystemClock
 from vox.mcp_surface import serve_stdio
 from vox.protocol import ProtocolError
+from vox.settings import default_path
 
 app = typer.Typer(help="Local voice dictation.")
 config_app = typer.Typer(help="Read and change settings through the Daemon.")
@@ -59,10 +61,21 @@ def show_version() -> None:
 @app.command()
 def daemon() -> None:
     """Run the Daemon in this terminal; only one may run."""
+    clock = SystemClock()
     try:
-        asyncio.run(Daemon(Engine.default(), Endpoint.for_home(vox_home())).serve())
+        engine = Engine.default()
+        running = Daemon(
+            engine,
+            Endpoint.for_home(vox_home()),
+            fetch_latest=updates.pypi_latest,
+        )
+        asyncio.run(running.serve())
     except DaemonAlreadyRunningError as error:
         err_console.print("A vox Daemon is already running.")
+        raise typer.Exit(code=1) from error
+    except Exception as error:
+        path = logs.write_crash(logs.log_dir(), error, clock.now())
+        err_console.print(f"vox crashed; report written to {path}. Run `vox report`.")
         raise typer.Exit(code=1) from error
     except KeyboardInterrupt:  # pragma: no cover
         pass
@@ -92,8 +105,36 @@ def status(*, as_json: JsonFlag = False) -> None:
             f"Settings error, running the last good settings: {reply['settings_error']}",
             soft_wrap=True,
         )
+    if reply["update_available"]:
+        console.print(
+            f"vox {reply['update_available']} is out; you have {version('vox-core')}."
+        )
     for warning in reply["settings_warnings"]:
         err_console.print(f"Settings warning: {warning}", soft_wrap=True)
+
+
+@app.command(name="report")
+def make_report(
+    output: Annotated[
+        Path | None, typer.Option("--output", help="Where to write the bundle.")
+    ] = None,
+) -> None:
+    """Bundle logs, crashes and settings, with no text, to attach to a GitHub issue."""
+    now = SystemClock().now()
+    target = output or Path(f"vox-report-{now.strftime('%Y%m%dT%H%M%S')}.zip")
+    report.build_bundle(
+        target,
+        log_directory=logs.log_dir(),
+        settings_path=default_path(),
+        home=Path.home(),
+        now=now,
+    )
+    console.print(
+        f"Wrote {target}. It holds no transcribed or spoken text.", markup=False
+    )
+    console.print(
+        "Attach it to a GitHub issue yourself; vox sends nothing.", markup=False
+    )
 
 
 @app.command()

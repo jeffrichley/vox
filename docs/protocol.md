@@ -72,6 +72,11 @@ dotted (`speaking.voice`). Schemas: [`config_list.json`](../schemas/config_list.
 - `config_set {key, value, who}` → `{key, value, restart_only, message}`; `who` names
   the person, CLI or agent for the log (default `cli`). Restart-only settings reply
   `"message": "takes effect on restart"`.
+- Over MCP, `vox_config_list/get/set` return the same JSON. The Surface sets `who` to
+  `agent <name>` itself (the name is the optional `who` argument, else the MCP client's
+  name), so an agent cannot pose as the person. An agent's change is logged with that
+  `who` and shows an on-screen notice ("Travel set voice → alba"); nothing is spoken.
+  Changes are global: no per-agent overrides.
 
 `vox config edit` opens the file in `$VISUAL`/`$EDITOR`; the Daemon picks up the edit.
 
@@ -128,3 +133,12 @@ One request line, one reply line, newline-delimited JSON; the Daemon listens onl
 this machine (a Unix socket in `$VOX_HOME`, default `~/.vox`, mode 0600; TCP on
 127.0.0.1 on Windows). Request: `{"protocol": 1, "op": "status", "args": {}}`.
 Only one Daemon runs per person: a second `vox daemon` refuses to start.
+
+## Privacy and reports
+
+`vox status --json` gains `update_available` (a newer released version, or `null`) from
+the daily update check, which `daemon.check_for_updates` turns off. A crash inside an
+operation answers `internal_error`; the crash report is written to the Daemon's log
+folder (type and frames, no message). `vox report [--output FILE]` is local only, with
+no protocol operation: it zips the version, OS, settings, logs without `debug` lines
+and crash reports.

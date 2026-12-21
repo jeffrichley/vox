@@ -5,12 +5,18 @@ Mac versions arrive in later tickets. The methods here are the smallest that let
 Daemon be built around them; tickets that need more extend the Protocol and its fake.
 """
 
+import contextlib
+import logging
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
 
 from vox.agents import Agent
 from vox.protocol import InboxMessage
+
+logger = logging.getLogger("vox.engine")
 
 
 class Clock(Protocol):
@@ -97,6 +103,14 @@ class Paste(Protocol):
         ...
 
 
+class Notifier(Protocol):
+    """Shows the person a short notice on screen; never speaks it."""
+
+    def notify(self, text: str) -> None:
+        """Show `text`."""
+        ...
+
+
 class HarnessAdapter(Protocol):
     """One agent harness: registers its sessions and delivers Inbox messages to them.
 
@@ -140,6 +154,23 @@ class TerminalAdapter(Protocol):
         ...
 
 
+class SystemNotifier:
+    """On macOS a notification through `osascript`; elsewhere the notice is logged."""
+
+    def notify(self, text: str) -> None:
+        """Show `text`; a failure to show it never breaks the caller."""
+        if sys.platform != "darwin":
+            logger.info("notice: %s", text)
+            return
+        script = 'on run argv\ndisplay notification (item 1 of argv) with title "vox"\nend run'
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(  # fixed osascript command, the text is an argument
+                ["osascript", "-e", script, text],
+                check=False,
+                timeout=5,
+            )
+
+
 class SystemClock:
     """The real clock; the one place the wall clock is read."""
 
@@ -165,6 +196,7 @@ class Engine:
     speech_to_text: SpeechToText
     speech_out: SpeechOut
     paste: Paste
+    notifier: Notifier
     harnesses: list[HarnessAdapter] = field(default_factory=list)
     terminals: list[TerminalAdapter] = field(default_factory=list)
 
@@ -185,4 +217,5 @@ class Engine:
             speech_to_text=SherpaSpeechToText(models),
             speech_out=unbuilt,  # type: ignore[arg-type]  # placeholder until built
             paste=unbuilt,  # type: ignore[arg-type]  # placeholder until built
+            notifier=SystemNotifier(),
         )

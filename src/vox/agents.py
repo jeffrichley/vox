@@ -71,18 +71,28 @@ class AgentStore:
     """Agents and their messages in one SQLite file; safe to call from any thread."""
 
     def __init__(self, path: Path) -> None:
-        """Open (creating if needed) the store at `path`."""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-        self._db = sqlite3.connect(path, check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
-        with self._lock, self._db:
-            self._db.executescript(_SCHEMA)
+        """Remember `path`; the file is opened (and made) on first use."""
+        self._path = path
+        self._lock = threading.RLock()
+        self._connection: sqlite3.Connection | None = None
+
+    @property
+    def _db(self) -> sqlite3.Connection:
+        """The open file; callers hold the lock."""
+        if self._connection is None:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._connection = sqlite3.connect(self._path, check_same_thread=False)
+            self._connection.row_factory = sqlite3.Row
+            with self._connection:
+                self._connection.executescript(_SCHEMA)
+        return self._connection
 
     def close(self) -> None:
-        """Close the file."""
+        """Close the file if it was opened."""
         with self._lock:
-            self._db.close()
+            if self._connection is not None:
+                self._connection.close()
+                self._connection = None
 
     # --- agents --------------------------------------------------------------
 
