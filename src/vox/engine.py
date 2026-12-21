@@ -297,7 +297,10 @@ class Engine:
 
             hotkeys, display = MacHotkeys(), MacDisplay()
             paste = ClipboardPaste(MacClipboard(), MacKeystrokes())
+        from vox.adapters import HARNESS_ADAPTERS  # noqa: PLC0415
+
         return cls(
+            harnesses=[make() for make in HARNESS_ADAPTERS],
             clock=SystemClock(),
             audio_in=SoundDeviceAudioIn(),
             voice_detector=SherpaVoiceDetector(models),

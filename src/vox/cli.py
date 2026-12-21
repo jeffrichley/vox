@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tomllib
 from importlib.metadata import version
 from pathlib import Path
@@ -15,6 +16,7 @@ import typer
 from rich.console import Console
 
 from vox import client, logs, report, updates
+from vox.adapters import copilot, cursor
 from vox.connection import Endpoint, vox_home
 from vox.daemon import Daemon, DaemonAlreadyRunningError
 from vox.engine import Engine, SystemClock
@@ -27,6 +29,10 @@ config_app = typer.Typer(help="Read and change settings through the Daemon.")
 app.add_typer(config_app, name="config")
 agent_app = typer.Typer(help="Register agent sessions with the Daemon.")
 app.add_typer(agent_app, name="agent")
+install_app = typer.Typer(help="Install vox into an agent harness.")
+app.add_typer(install_app, name="install")
+hook_app = typer.Typer(help="Hooks a harness runs; `vox install` wires them in.")
+app.add_typer(hook_app, name="hook", hidden=True)
 console = Console()
 err_console = Console(stderr=True)
 
@@ -306,3 +312,50 @@ def config_edit(*, as_json: JsonFlag = False) -> None:
             soft_wrap=True,
         )
         raise typer.Exit(code=1)
+
+
+HomeOption = Annotated[
+    Path | None, typer.Option("--home", help="The harness's config folder.")
+]
+
+
+@install_app.command(name="copilot")
+def install_copilot(home: HomeOption = None) -> None:
+    """Install the Copilot CLI hooks (preview): sessions register, the agent waits in a background shell."""
+    path = copilot.install(home)
+    console.print(f"Installed Copilot CLI hooks (preview): {path}", markup=False)
+
+
+@install_app.command(name="cursor")
+def install_cursor(home: HomeOption = None) -> None:
+    """Install the Cursor hooks and MCP server (preview): sessions register, the agent waits over MCP."""
+    hooks_path, mcp_path = cursor.install(home)
+    console.print(
+        f"Installed Cursor hooks and MCP server (preview): {hooks_path}, {mcp_path}",
+        markup=False,
+    )
+
+
+def _run_hook(handlers: dict[str, Any], event: str) -> None:
+    """Read the harness's JSON from stdin, run its handler, print the JSON reply."""
+    if event not in handlers:
+        raise typer.BadParameter(f"event is one of: {', '.join(handlers)}")
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    reply = handlers[event](payload if isinstance(payload, dict) else {})
+    if reply:
+        typer.echo(json.dumps(reply))
+
+
+@hook_app.command(name="copilot")
+def hook_copilot(event: str) -> None:
+    """Copilot CLI hook: `start` or `end`."""
+    _run_hook({"start": copilot.session_start, "end": copilot.session_end}, event)
+
+
+@hook_app.command(name="cursor")
+def hook_cursor(event: str) -> None:
+    """Cursor hook: `start` or `end`."""
+    _run_hook({"start": cursor.session_start, "end": cursor.session_end}, event)
