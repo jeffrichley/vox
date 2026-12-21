@@ -36,10 +36,14 @@ Daemon, mic, mute and pending Questions. Schema: [`schemas/status.json`](../sche
   "mic": "idle",
   "muted": false,
   "pending_questions": 0,
+  "questions": [],
   "settings_error": null,
   "settings_warnings": []
 }
 ```
+
+`questions` lists each pending Question: `{id, agent_id, agent, text, time,
+expires_at}`, oldest first (`expires_at` is null without a timeout).
 
 `settings_error` is set when the settings file is invalid (the last good settings keep
 running); `settings_warnings` lists keys this Daemon does not know.
@@ -108,6 +112,22 @@ Messages and agents survive a Daemon restart and are deleted after
 `[inbox] message_lifetime_days` (7); a session closed that long is forgotten, and its
 ID then fails `unknown_agent`. Each operation's arguments have a JSON Schema,
 `<op>_args.json`, which is also the MCP tool's input schema.
+
+## Questions
+
+- `vox ask TEXT --agent AGENT [--timeout S]` / `vox_ask {agent, text, timeout}` →
+  `{question_id}` at once. The agent keeps working; the person answers with both agent
+  keys (a notification says so) and the answer arrives in the agent's Inbox as an
+  `answer` message carrying `question_id`. With `--timeout` (default `[questions]
+  timeout_seconds`, 0 = off) an unanswered Question becomes an `expired` message.
+  Schemas: [`ask.json`](../schemas/ask.json), [`ask_args.json`](../schemas/ask_args.json).
+- `vox cancel QUESTION` / `vox_cancel {question}` → `{question_id}`; `unknown_question`
+  if it is not waiting (answered, expired or withdrawn already).
+  Schemas: [`cancel.json`](../schemas/cancel.json), [`cancel_args.json`](../schemas/cancel_args.json).
+
+Questions queue in the Daemon (oldest answered first), survive a restart and are
+deleted after `[inbox] message_lifetime_days`. Both agent keys with no Question
+waiting do nothing yet.
 
 ## Errors
 

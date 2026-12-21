@@ -23,7 +23,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ValidationError
 
 from vox import logs, updates, voices
-from vox.agents import Agent, AgentStore
+from vox.agents import Agent, AgentStore, Question
 from vox.cleanup import WORD_LIST_FILE, read_word_list
 from vox.cleanup import clean as clean_text
 from vox.connection import AlreadyListeningError, Endpoint
@@ -47,6 +47,10 @@ from vox.hotkeys import (
 )
 from vox.mute import MuteState
 from vox.protocol import (
+    AskArgs,
+    AskReply,
+    CancelArgs,
+    CancelReply,
     ConfigGetReply,
     ConfigListReply,
     ConfigSetReply,
@@ -58,6 +62,7 @@ from vox.protocol import (
     InboxReply,
     MessageKind,
     MuteReply,
+    PendingQuestion,
     ProtocolError,
     RegisterArgs,
     RegisterReply,
@@ -296,7 +301,7 @@ class Daemon:
             case Cancel():
                 self.cancel_dictation()
             case Finish(mode=Mode.AGENT):
-                self.cancel_dictation()  # agent Dictations arrive with the Inbox
+                await self._answer_by_keys()
             case Finish(mode=mode):
                 _, text = await self.end_dictation()
                 if not text:
@@ -304,6 +309,82 @@ class Daemon:
                     return
                 enter = mode is Mode.PASTE_AND_ENTER
                 await asyncio.to_thread(self.engine.paste.paste, text, enter=enter)
+
+    def question_to_answer(self) -> Question | None:
+        """The Question the agent keys answer now: the oldest one waiting.
+
+        The one place that picks; routing by focus or by name (#133) replaces it.
+        """
+        pending = self.agents.pending_questions()
+        return pending[0] if pending else None
+
+    async def _answer_by_keys(self) -> None:
+        question = self.question_to_answer()
+        if question is None:
+            self.cancel_dictation()  # nothing to answer; routing (#133) may use it
+            return
+        _, text = await self.end_dictation()
+        if not text:
+            self.engine.display.notice("vox heard nothing; the Question is still open")
+            return
+        await self.answer_question(question, text)
+
+    async def answer_question(self, question: Question, text: str) -> None:
+        """Deliver `text` to the agent that asked, as the answer."""
+        if self.agents.close_question(question.id, "answered"):
+            await self.post(question.agent_id, "answer", text, question.id)
+            self.show_next_question()
+
+    def show_next_question(self) -> None:
+        """Notify the oldest Question still waiting, if any."""
+        pending = self.agents.pending_questions()
+        if pending:
+            self.notify_question(pending[0])
+
+    def notify_question(self, question: Question) -> None:
+        """Show the Question as a notification saying which keys answer it."""
+        agent = self.agents.get(question.agent_id)
+        name = agent.name if agent else "An agent"
+        keys = self.settings.current.keys.agent.replace("_", " ").replace("+", " + ")
+        self.engine.display.notify(
+            f"{name} asks", f"{question.text}\nAnswer: hold {keys}."
+        )
+
+    async def expire_questions(self) -> None:
+        """Turn every Question past its timeout into an `expired` message."""
+        now = self.engine.clock.now()
+        for question in self.agents.pending_questions():
+            due = question.expires_at is not None and question.expires_at <= now
+            if due and self.agents.close_question(question.id, "expired"):
+                await self.post(
+                    question.agent_id,
+                    "expired",
+                    f"No answer to: {question.text}",
+                    question.id,
+                )
+                self.show_next_question()
+
+    async def _watch_questions(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            await self.expire_questions()
+
+    def pending_question_list(self) -> list[PendingQuestion]:
+        """Waiting Questions with their agents' names, oldest first."""
+        listed = []
+        for question in self.agents.pending_questions():
+            agent = self.agents.get(question.agent_id)
+            listed.append(
+                PendingQuestion(
+                    id=question.id,
+                    agent_id=question.agent_id,
+                    agent=agent.name if agent else "",
+                    text=question.text,
+                    time=question.time,
+                    expires_at=question.expires_at,
+                )
+            )
+        return listed
 
     def require_agents_allowed(self) -> None:
         """Refuse an agent's call until the person has allowed agents."""
@@ -384,6 +465,7 @@ class Daemon:
         if there are any.
         """
         self.agent_for(agent_id)
+        await self.expire_questions()
         seconds = (
             self.settings.current.inbox.waiting_call_seconds
             if timeout is None
@@ -509,6 +591,7 @@ class Daemon:
         unsubscribe_keys = self.settings.subscribe(self._keys_changed)
         updater = asyncio.create_task(self._watch_updates())
         speaking = asyncio.create_task(self._run_speech())
+        questions_task = asyncio.create_task(self._watch_questions())
         try:
             await asyncio.to_thread(self.engine.voice_detector.prepare)
             await asyncio.to_thread(self.engine.speech_to_text.prepare)
@@ -528,6 +611,7 @@ class Daemon:
             keys_task.cancel()
             self.engine.display.close()
             updater.cancel()
+            questions_task.cancel()
             server.close()
             await server.wait_closed()
             self.endpoint.cleanup()
@@ -644,13 +728,16 @@ class Daemon:
 async def status(daemon: Daemon, args: dict[str, Any]) -> StatusReply:  # noqa: ARG001
     """The Daemon's state."""
     daemon.settings.reload_if_changed()
+    await daemon.expire_questions()
+    questions = daemon.pending_question_list()
     uptime = daemon.engine.clock.now() - daemon.started_at
     return StatusReply(
         daemon=DaemonInfo(version=version("vox-core"), pid=getpid()),
         uptime_seconds=int(uptime.total_seconds()),
         mic="recording" if daemon.dictation_id else "idle",
         muted=daemon.mute.muted,
-        pending_questions=0,
+        pending_questions=len(questions),
+        questions=questions,
         settings_error=daemon.settings.error,
         settings_warnings=daemon.settings.warnings,
         update_available=daemon.update_available,
@@ -818,3 +905,31 @@ async def unmute(daemon: Daemon, args: dict[str, Any]) -> MuteReply:  # noqa: AR
     """Let agents speak again; the person's command only, never offered to agents."""
     daemon.mute.set(muted=False)
     return MuteReply(muted=False)
+
+
+@operation("ask", reply=AskReply, args=AskArgs)
+async def ask(daemon: Daemon, args: AskArgs) -> AskReply:
+    """Put a Question to the person and keep working; returns its question ID at once. The answer arrives in your Inbox as an `answer` message (or `expired` if you set a timeout)."""
+    daemon.require_agents_allowed()
+    agent = daemon.agent_for(args.agent)
+    timeout = (
+        daemon.settings.current.questions.timeout_seconds
+        if args.timeout is None
+        else args.timeout
+    )
+    question = daemon.agents.add_question(
+        agent.id, args.text, daemon.engine.clock.now(), timeout
+    )
+    daemon.notify_question(question)
+    return AskReply(question_id=question.id)
+
+
+@operation("cancel", reply=CancelReply, args=CancelArgs)
+async def cancel(daemon: Daemon, args: CancelArgs) -> CancelReply:
+    """Withdraw a Question that no longer matters; `unknown_question` if it is not waiting."""
+    daemon.require_agents_allowed()
+    await daemon.expire_questions()
+    if not daemon.agents.close_question(args.question, "cancelled"):
+        raise ProtocolError(ErrorKind.UNKNOWN_QUESTION)
+    daemon.show_next_question()
+    return CancelReply(question_id=args.question)

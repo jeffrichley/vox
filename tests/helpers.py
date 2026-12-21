@@ -1,10 +1,12 @@
 """Test doubles and builders shared across test files."""
 
 import asyncio
+import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from vox.agents import Agent
@@ -321,3 +323,51 @@ def run_in_thread(fn: Callable[[], None]) -> threading.Thread:
     thread = threading.Thread(target=fn, daemon=True)
     thread.start()
     return thread
+
+
+@dataclass
+class OpenCodeRequest:
+    """One request the fake OpenCode server received."""
+
+    path: str
+    body: dict[str, object]
+    authorization: str | None
+
+
+class FakeOpenCodeServer:
+    """A local HTTP server speaking OpenCode v2's session route, recording what arrives.
+
+    `status` is what it answers; use it as a context manager and read `.url`.
+    """
+
+    def __init__(self, status: int = 200) -> None:
+        self.status = status
+        self.requests: list[OpenCodeRequest] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                size = int(self.headers.get("Content-Length", 0))
+                outer.requests.append(
+                    OpenCodeRequest(
+                        self.path,
+                        json.loads(self.rfile.read(size)),
+                        self.headers.get("Authorization"),
+                    )
+                )
+                self.send_response(outer.status)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                """Keep the test output quiet."""
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+
+    def __enter__(self) -> "FakeOpenCodeServer":
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
