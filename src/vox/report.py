@@ -13,7 +13,7 @@ import tomllib
 import zipfile
 from datetime import datetime
 from importlib.metadata import version
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from pydantic import ValidationError
 
@@ -21,8 +21,12 @@ from vox.logs import CRASH_DIR
 from vox.settings import SECTIONS, Settings
 
 
-def _hide_home(text: str, home: Path) -> str:
-    return text.replace(str(home), "~") if str(home) else text
+def _hide_home(text: str, home: PurePath) -> str:
+    """Hide `home`, as written raw and as JSON writes it (Windows doubles each backslash)."""
+    if not str(home):
+        return text
+    escaped = json.dumps(str(home))[1:-1]
+    return text.replace(str(home), "~").replace(escaped, "~")
 
 
 def _without_debug(text: str) -> str:

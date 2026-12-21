@@ -106,10 +106,11 @@ def test_set_logs_who_with_the_cli(
 
 
 def test_agent_name_in_set_is_logged_as_who(
-    daemon: DaemonThread, caplog: pytest.LogCaptureFixture
+    cli: CliRunner, daemon: DaemonThread, caplog: pytest.LogCaptureFixture
 ) -> None:
     from vox import client
 
+    run(cli, "config", "set", "daemon.agents_allowed", "true")
     with caplog.at_level(logging.INFO, logger="vox.settings"):
         client.call(
             "config_set",

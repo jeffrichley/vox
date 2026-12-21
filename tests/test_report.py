@@ -1,12 +1,13 @@
 import json
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from typer.testing import CliRunner
 
 from tests.helpers import DaemonThread, FakeEngine
 from vox.cli import app
+from vox.report import _hide_home
 
 SECRET = "the merger closes on friday"
 
@@ -77,7 +78,14 @@ def test_report_hides_the_home_folder_name(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(Path, "home", lambda: Path("/Users/someone"))
-    cli.invoke(app, ["config", "set", "speaking.voice_file", "/Users/someone/v.wav"])
+    home = tmp_path / "someone-zq"
+    monkeypatch.setattr(Path, "home", lambda: home)
+    cli.invoke(app, ["config", "set", "speaking.voice_file", str(home / "v.wav")])
     daemon.stop()
-    assert "someone" not in "".join(bundle(cli, tmp_path).values())
+    assert "someone-zq" not in "".join(bundle(cli, tmp_path).values())
+
+
+def test_a_windows_home_is_hidden_as_json_writes_it() -> None:
+    home = PureWindowsPath("C:/Users/someone")
+    written = json.dumps({"voice_file": str(home / "v.wav")})
+    assert "someone" not in _hide_home(written, home)
