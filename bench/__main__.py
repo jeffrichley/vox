@@ -32,6 +32,7 @@ from vox.speech import SherpaSpeechToText, SherpaVoiceDetector
 
 app = typer.Typer(add_completion=False, help="Dictation latency, key release to paste.")
 CHUNK_BYTES = 16_000 * 2  # one second of audio, as the mic hands it over
+SETTLE_SECONDS = 0.3
 DEFAULT_CLIPS = Path(__file__).parent / "clips"
 
 
@@ -208,6 +209,9 @@ class Rig:
         self.keys.press("right_command", False)
         while self.daemon.dictation_id:  # let the Dictation end before the next try
             time.sleep(0.005)
+        time.sleep(
+            SETTLE_SECONDS
+        )  # keys are acted on in order: finish this release first
         return (self.speech.cut_at - pressed) * 1000
 
     async def _speak(self) -> None:
