@@ -27,7 +27,10 @@
         "mic_busy",
         "unknown_agent",
         "unknown_question",
-        "invalid_request"
+        "invalid_request",
+        "unknown_setting",
+        "invalid_setting",
+        "settings_invalid"
       ],
       "title": "ErrorKind",
       "type": "string"

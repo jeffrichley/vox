@@ -19,5 +19,7 @@ def call(op: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
         data = sock.makefile("rb").readline()
     reply: dict[str, Any] = json.loads(data)
     if not reply["ok"]:
-        raise ProtocolError(ErrorKind(reply["error"]["kind"]))
+        refusal = ProtocolError(ErrorKind(reply["error"]["kind"]))
+        refusal.message = reply["error"]["message"]  # the Daemon's, with its detail
+        raise refusal
     return reply

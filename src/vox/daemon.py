@@ -20,6 +20,9 @@ from pydantic import ValidationError
 from vox.connection import AlreadyListeningError, Endpoint
 from vox.engine import Engine
 from vox.protocol import (
+    ConfigGetReply,
+    ConfigListReply,
+    ConfigSetReply,
     DaemonInfo,
     ErrorKind,
     ProtocolError,
@@ -27,6 +30,7 @@ from vox.protocol import (
     Request,
     StatusReply,
 )
+from vox.settings import SettingsError, SettingsStore, default_path
 
 
 class DaemonAlreadyRunningError(Exception):
@@ -61,10 +65,23 @@ def operation(name: str, reply: type[Reply]) -> Callable[[Handler], Handler]:
 class Daemon:
     """Owns the Engine and the local connection."""
 
-    def __init__(self, engine: Engine, endpoint: Endpoint) -> None:
-        """Build a Daemon on `engine`, to listen at `endpoint`."""
+    def __init__(
+        self,
+        engine: Engine,
+        endpoint: Endpoint,
+        settings: SettingsStore | None = None,
+        poll_seconds: float = 0.5,
+    ) -> None:
+        """Build a Daemon on `engine`, to listen at `endpoint`.
+
+        `settings` is the live settings other code reads (`daemon.settings.current`)
+        and subscribes to; by default the person's file at the OS config path. The
+        file is checked for hand edits every `poll_seconds`.
+        """
         self.engine = engine
         self.endpoint = endpoint
+        self.settings = settings or SettingsStore(default_path())
+        self.poll_seconds = poll_seconds
         self.started_at: datetime = engine.clock.now()
         self._stop: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -78,14 +95,21 @@ class Daemon:
         self._loop = asyncio.get_running_loop()
         self._stop = asyncio.Event()
         self.started_at = self.engine.clock.now()
+        watcher = asyncio.create_task(self._watch_settings())
         try:
             if on_ready:
                 on_ready()
             await self._stop.wait()
         finally:
+            watcher.cancel()
             server.close()
             await server.wait_closed()
             self.endpoint.cleanup()
+
+    async def _watch_settings(self) -> None:
+        while True:
+            await asyncio.sleep(self.poll_seconds)
+            self.settings.reload_if_changed()
 
     def stop(self) -> None:
         """Ask `serve` to return; safe from any thread."""
@@ -128,6 +152,7 @@ class Daemon:
 @operation("status", reply=StatusReply)
 async def status(daemon: Daemon, args: dict[str, Any]) -> StatusReply:  # noqa: ARG001
     """The Daemon's state."""
+    daemon.settings.reload_if_changed()
     uptime = daemon.engine.clock.now() - daemon.started_at
     return StatusReply(
         daemon=DaemonInfo(version=version("vox-core"), pid=getpid()),
@@ -135,4 +160,68 @@ async def status(daemon: Daemon, args: dict[str, Any]) -> StatusReply:  # noqa: 
         mic="idle",
         muted=False,
         pending_questions=0,
+        settings_error=daemon.settings.error,
+        settings_warnings=daemon.settings.warnings,
+    )
+
+
+def _refuse(error: SettingsError) -> ProtocolError:
+    return ProtocolError(ErrorKind(error.kind), error.message)
+
+
+def _key(args: dict[str, Any]) -> str:
+    key = args.get("key")
+    if not isinstance(key, str):
+        raise ProtocolError(ErrorKind.INVALID_REQUEST, "`key` is required.")
+    return key
+
+
+@operation("config_list", reply=ConfigListReply)
+async def config_list(daemon: Daemon, args: dict[str, Any]) -> ConfigListReply:  # noqa: ARG001
+    """Every setting."""
+    store = daemon.settings
+    store.reload_if_changed()  # a hand edit just made is seen before we answer
+    return ConfigListReply(
+        path=str(store.path),
+        settings=store.flat(),
+        restart_only=store.restart_only_keys(),
+        pending_restart=store.pending_restart(),
+        warnings=store.warnings,
+        error=store.error,
+    )
+
+
+@operation("config_get", reply=ConfigGetReply)
+async def config_get(daemon: Daemon, args: dict[str, Any]) -> ConfigGetReply:
+    """One setting."""
+    store, key = daemon.settings, _key(args)
+    try:
+        value = store.get(key)
+    except SettingsError as error:
+        raise _refuse(error) from error
+    return ConfigGetReply(
+        key=key,
+        value=value,
+        restart_only=store.restart_only(key),
+        pending_restart=key in store.pending_restart(),
+    )
+
+
+@operation("config_set", reply=ConfigSetReply)
+async def config_set(daemon: Daemon, args: dict[str, Any]) -> ConfigSetReply:
+    """Change one setting; `who` names the person, CLI or agent that asked."""
+    store, key = daemon.settings, _key(args)
+    who = args.get("who", "cli")
+    if "value" not in args or not isinstance(who, str):
+        raise ProtocolError(ErrorKind.INVALID_REQUEST, "`value` is required.")
+    try:
+        store.set(key, args["value"], who=who)
+    except SettingsError as error:
+        raise _refuse(error) from error
+    restart_only = store.restart_only(key)
+    return ConfigSetReply(
+        key=key,
+        value=store.get(key),
+        restart_only=restart_only,
+        message="takes effect on restart" if restart_only else None,
     )

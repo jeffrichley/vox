@@ -27,9 +27,29 @@ Daemon, mic, mute and pending Questions. Schema: [`schemas/status.json`](../sche
   "uptime_seconds": 90,
   "mic": "idle",
   "muted": false,
-  "pending_questions": 0
+  "pending_questions": 0,
+  "settings_error": null,
+  "settings_warnings": []
 }
 ```
+
+`settings_error` is set when the settings file is invalid (the last good settings keep
+running); `settings_warnings` lists keys this Daemon does not know.
+
+## `vox config list|get|set --json`
+
+Settings live in one TOML file at the OS config path, owned by the Daemon. Keys are
+dotted (`speaking.voice`). Schemas: [`config_list.json`](../schemas/config_list.json),
+[`config_get.json`](../schemas/config_get.json),
+[`config_set.json`](../schemas/config_set.json).
+
+- `config_list` → `{path, settings, restart_only, pending_restart, warnings, error}`
+- `config_get {key}` → `{key, value, restart_only, pending_restart}`
+- `config_set {key, value, who}` → `{key, value, restart_only, message}`; `who` names
+  the person, CLI or agent for the log (default `cli`). Restart-only settings reply
+  `"message": "takes effect on restart"`.
+
+`vox config edit` opens the file in `$VISUAL`/`$EDITOR`; the Daemon picks up the edit.
 
 ## Errors
 
@@ -45,6 +65,9 @@ the problem; match on `kind`, not on the message.
 | `unknown_agent` | No agent has that name. |
 | `unknown_question` | No pending Question has that ID. |
 | `invalid_request` | The request is malformed or names no such operation. |
+| `unknown_setting` | No setting has that key. |
+| `invalid_setting` | The value does not fit the setting. |
+| `settings_invalid` | The settings file is invalid, so changes are refused until it is fixed. |
 
 ## The local connection (private)
 

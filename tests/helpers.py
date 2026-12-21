@@ -126,7 +126,7 @@ class DaemonThread:
 
     def __init__(self, home: Path, fakes: FakeEngine) -> None:
         self.fakes = fakes
-        self.daemon = Daemon(fakes.engine(), Endpoint.for_home(home))
+        self.daemon = Daemon(fakes.engine(), Endpoint.for_home(home), poll_seconds=0.02)
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
