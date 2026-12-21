@@ -233,3 +233,155 @@ def test_an_agent_who_over_the_wire_cannot_set_agents_allowed(
             {"key": "daemon.agents_allowed", "value": True, "who": "agent Travel"},
         )
     assert refused.value.kind == ErrorKind.AGENTS_NOT_ALLOWED
+
+
+# --- Parity: every tool with a CLI twin answers what `--json` prints ----------------
+
+VOLATILE = {"id", "agent_id", "question_id", "dictation_id", "time", "expires_at"}
+"""Values that differ between any two calls (fresh IDs and clock times)."""
+
+Call = tuple[dict[str, object], list[str]]
+"""One call, as MCP arguments and as the CLI's argv (without `--json`)."""
+
+
+def masked(reply: object, volatile: set[str] = VOLATILE) -> object:
+    if isinstance(reply, dict):
+        return {
+            k: "*" if k in volatile else masked(v, volatile) for k, v in reply.items()
+        }
+    if isinstance(reply, list):
+        return [masked(item, volatile) for item in reply]
+    return reply
+
+
+NAMED_BY_ORDER = {"register"}
+"""A second agent in one folder is named "parity 2": its name depends on who came first."""
+
+
+class Parity:
+    """A running Daemon with agents allowed and one registered agent."""
+
+    def __init__(self, cli: CliRunner, daemon: DaemonThread) -> None:
+        self.cli, self.daemon = cli, daemon
+        allow_agents(cli)
+        self.agent = str(self.cli_json(["agent", "register"])["agent_id"])
+
+    def cli_json(self, argv: list[str]) -> dict[str, Any]:
+        result = self.cli.invoke(app, [*argv, "--json"])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)  # type: ignore[no-any-return]
+
+    def question(self) -> str:
+        return str(
+            self.cli_json(["ask", "Which?", "--agent", self.agent])["question_id"]
+        )
+
+
+def _status(_: Parity) -> Call:
+    return {}, ["status"]
+
+
+def _config_list(_: Parity) -> Call:
+    return {}, ["config", "list"]
+
+
+def _config_get(_: Parity) -> Call:
+    return {"key": "speaking.voice"}, ["config", "get", "speaking.voice"]
+
+
+def _config_set(_: Parity) -> Call:
+    args = {"key": "speaking.voice", "value": "alba"}
+    return args, ["config", "set", "speaking.voice", "alba"]
+
+
+def _start(p: Parity) -> Call:
+    p.cli.invoke(app, ["stop"])  # the mic is free for this call
+    return {}, ["start"]
+
+
+def _stop(p: Parity) -> Call:
+    p.cli.invoke(app, ["start"])
+    return {}, ["stop"]
+
+
+def _text(_: Parity) -> Call:
+    return {}, ["text"]
+
+
+def _register(_: Parity) -> Call:
+    args = {"harness": "generic", "folder": "/w/parity"}
+    return args, ["agent", "register", "--harness", "generic", "--folder", "/w/parity"]
+
+
+def _rename(p: Parity) -> Call:
+    return {"agent": p.agent, "name": "docs"}, [
+        "agent",
+        "rename",
+        "docs",
+        "--agent",
+        p.agent,
+    ]
+
+
+def _unregister(p: Parity) -> Call:
+    return {"agent": p.agent}, ["agent", "unregister", p.agent]
+
+
+def _inbox(p: Parity) -> Call:
+    if not p.cli_json(["inbox", "--agent", p.agent, "--all"])["messages"]:
+        p.daemon.post(p.agent, "hello")
+    argv = ["inbox", "--agent", p.agent, "--all"]
+    return {"agent": p.agent, "all": True}, argv
+
+
+def _say(p: Parity) -> Call:
+    return {"agent": p.agent, "text": "hi"}, ["say", "hi", "--agent", p.agent]
+
+
+def _mute(_: Parity) -> Call:
+    return {}, ["mute"]
+
+
+def _ask(p: Parity) -> Call:
+    return {"agent": p.agent, "text": "Which?"}, ["ask", "Which?", "--agent", p.agent]
+
+
+def _cancel(p: Parity) -> Call:
+    question = p.question()
+    return {"question": question}, ["cancel", question]
+
+
+TWINS = {
+    "status": _status,
+    "config_list": _config_list,
+    "config_get": _config_get,
+    "config_set": _config_set,
+    "start": _start,
+    "stop": _stop,
+    "text": _text,
+    "register": _register,
+    "rename": _rename,
+    "unregister": _unregister,
+    "inbox": _inbox,
+    "say": _say,
+    "mute": _mute,
+    "ask": _ask,
+    "cancel": _cancel,
+}
+
+
+def test_every_tool_has_a_parity_case() -> None:
+    assert set(TWINS) == {op for op, spec in OPERATIONS.items() if spec.mcp}
+
+
+@pytest.mark.parametrize("op", sorted(TWINS))
+def test_every_tool_replies_what_the_cli_json_prints(
+    cli: CliRunner, daemon: DaemonThread, op: str
+) -> None:
+    parity = Parity(cli, daemon)
+    args, argv = TWINS[op](parity)
+    result = call_tool(f"vox_{op}", args)
+    assert not result.is_error, payload(result)
+    args, argv = TWINS[op](parity)
+    volatile = VOLATILE | ({"name"} if op in NAMED_BY_ORDER else set())
+    assert masked(payload(result), volatile) == masked(parity.cli_json(argv), volatile)
