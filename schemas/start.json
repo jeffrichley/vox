@@ -1,0 +1,26 @@
+{
+  "description": "A hand Dictation began.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "dictation_id": {
+      "title": "Dictation Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "dictation_id"
+  ],
+  "title": "StartReply",
+  "type": "object"
+}

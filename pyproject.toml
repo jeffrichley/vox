@@ -4,7 +4,16 @@ version = "0.2.5"
 description = "Local voice dictation: speak, transcribe, type the text"
 requires-python = ">=3.11"
 dependencies = [
+    "mcp>=2.4.0",
+    "numpy>=2",
+    "pydantic>=2.14.4",
+    "pyobjc-framework-applicationservices>=12 ; sys_platform == 'darwin'",
+    "pyobjc-framework-cocoa>=12 ; sys_platform == 'darwin'",
+    "pyobjc-framework-quartz>=12 ; sys_platform == 'darwin'",
     "rich>=13.0",
+    "sherpa-onnx>=2.0.4",
+    "sounddevice>=0.5.6",
+    "tomlkit>=0.15.3",
     "typer>=0.12",
 ]
 
@@ -90,6 +99,8 @@ convention = "google"
 [tool.ruff.lint.per-file-ignores]
 # Tests are held to the short set: what is wrong (F, E, B), what is stale (UP, I), and
 # no more. A test's name is its docstring.
+# The bench's doubles implement the Engine protocols, which document each method.
+"bench/**" = ["D102", "D107"]
 "**/tests/**" = ["N", "Q", "SIM", "C90", "ARG", "TID", "PL", "PERF", "D", "ANN", "RUF"]
 
 [tool.mypy]
@@ -98,13 +109,38 @@ strict = true
 warn_unused_ignores = true
 files = ["src/vox"]
 
+# sherpa-onnx, sounddevice and pyobjc ship no type information.
+[[tool.mypy.overrides]]
+module = [
+    "sherpa_onnx",
+    "sounddevice",
+    "AppKit",
+    "ApplicationServices",
+    "PyObjCTools",
+    "Quartz",
+]
+ignore_missing_imports = true
+
 [tool.vulture]
 paths = ["src"]
 min_confidence = 80
+# Parameters of the Engine's Protocol methods and of PortAudio's callback: declared
+# for implementers, unused here.
+ignore_names = ["audio", "agent_id", "frames", "time", "status"]
 
 [tool.coverage.run]
 source = ["src/vox"]
 branch = true
+# These drive real hardware, real models and the real Mac, which `just check` never
+# loads: the mic, keyboard and clipboard are tested on the Mac CI runner only
+# (tests/test_audio_mac.py, tests/test_mac.py), the models in `just bench`.
+omit = [
+    "src/vox/audio.py",
+    "src/vox/speech.py",
+    "src/vox/pocket.py",
+    "src/vox/mac.py",
+    "src/vox/mac_panel.py",
+]
 
 [tool.coverage.report]
 fail_under = 85
@@ -115,6 +151,7 @@ exclude_lines = [
     "raise NotImplementedError",
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
+    '^\s+\.\.\.$',  # Protocol method bodies
 ]
 
 # The commit-message convention only; nothing here releases.

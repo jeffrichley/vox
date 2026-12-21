@@ -1,0 +1,60 @@
+{
+  "description": "One setting.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "key": {
+      "title": "Key",
+      "type": "string"
+    },
+    "value": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "title": "Value"
+    },
+    "restart_only": {
+      "title": "Restart Only",
+      "type": "boolean"
+    },
+    "pending_restart": {
+      "title": "Pending Restart",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "key",
+    "value",
+    "restart_only",
+    "pending_restart"
+  ],
+  "title": "ConfigGetReply",
+  "type": "object"
+}

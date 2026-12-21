@@ -1,0 +1,31 @@
+{
+  "description": "A hand Dictation ended with this text.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "dictation_id": {
+      "title": "Dictation Id",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "dictation_id",
+    "text"
+  ],
+  "title": "StopReply",
+  "type": "object"
+}

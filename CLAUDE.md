@@ -9,7 +9,7 @@ Local voice dictation: capture speech, transcribe it on the machine, type the te
 
 ## Running it
 
-Set up once with `just sync` and `just install-hooks`. `just check` is the gate. The CLI always runs as `uv run vox <cmd>`; `uv run vox --help` lists the commands.
+Set up once with `just sync` and `just install-hooks`. `just check` is the gate. The CLI always runs as `uv run vox <cmd>`; `uv run vox --help` lists the commands. The protocol's JSON Schemas in `schemas/` are generated: after changing a reply model run `just schemas`; the gate fails on drift. Add an operation with `@operation` in `vox.daemon` (see `docs/protocol.md`).
 
 ## Releasing
 

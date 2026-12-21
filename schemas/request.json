@@ -1,0 +1,26 @@
+{
+  "additionalProperties": false,
+  "description": "One line from a Surface to the Daemon.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "op": {
+      "title": "Op",
+      "type": "string"
+    },
+    "args": {
+      "additionalProperties": true,
+      "title": "Args",
+      "type": "object"
+    }
+  },
+  "required": [
+    "op"
+  ],
+  "title": "Request",
+  "type": "object"
+}

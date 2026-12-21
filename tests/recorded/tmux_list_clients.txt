@@ -1,0 +1,1 @@
+/dev/ttys005 attached,focused,UTF-8 1797869028

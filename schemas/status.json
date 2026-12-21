@@ -1,0 +1,156 @@
+{
+  "$defs": {
+    "DaemonInfo": {
+      "description": "Which Daemon answered.",
+      "properties": {
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "pid": {
+          "title": "Pid",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "pid"
+      ],
+      "title": "DaemonInfo",
+      "type": "object"
+    },
+    "PendingQuestion": {
+      "description": "A Question waiting for its answer.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "agent_id": {
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "agent": {
+          "title": "Agent",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "time": {
+          "format": "date-time",
+          "title": "Time",
+          "type": "string"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expires At"
+        }
+      },
+      "required": [
+        "id",
+        "agent_id",
+        "agent",
+        "text",
+        "time"
+      ],
+      "title": "PendingQuestion",
+      "type": "object"
+    }
+  },
+  "description": "The Daemon's state: Daemon, mic, mute and pending Questions.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "default": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "ok": {
+      "const": true,
+      "default": true,
+      "title": "Ok",
+      "type": "boolean"
+    },
+    "daemon": {
+      "$ref": "#/$defs/DaemonInfo"
+    },
+    "uptime_seconds": {
+      "title": "Uptime Seconds",
+      "type": "integer"
+    },
+    "mic": {
+      "enum": [
+        "idle",
+        "recording"
+      ],
+      "title": "Mic",
+      "type": "string"
+    },
+    "muted": {
+      "title": "Muted",
+      "type": "boolean"
+    },
+    "pending_questions": {
+      "title": "Pending Questions",
+      "type": "integer"
+    },
+    "questions": {
+      "items": {
+        "$ref": "#/$defs/PendingQuestion"
+      },
+      "title": "Questions",
+      "type": "array"
+    },
+    "settings_error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Settings Error"
+    },
+    "settings_warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Settings Warnings",
+      "type": "array"
+    },
+    "update_available": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Update Available"
+    }
+  },
+  "required": [
+    "daemon",
+    "uptime_seconds",
+    "mic",
+    "muted",
+    "pending_questions"
+  ],
+  "title": "StatusReply",
+  "type": "object"
+}

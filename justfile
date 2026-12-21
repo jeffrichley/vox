@@ -5,7 +5,7 @@ set shell := ["sh", "-cu"]
 # `just check` is the gate. People, agents and CI run this one recipe, in this order,
 # and each step fails the whole. The workflow names no tool this file does not, which is
 # what makes green here mean green in CI.
-check: lint format-check typecheck vulture test
+check: lint format-check typecheck vulture schemas-check test
 
 # The auto-fixing half of the gate.
 fix: lint-fix format
@@ -40,6 +40,14 @@ vulture:
 test:
     uv run pytest -q -n 4 --cov --cov-report=term
 
+# Regenerate the protocol's JSON Schemas from the code.
+schemas:
+    uv run python -m vox.schemas
+
+# Fail when the checked-in schemas differ from the code's.
+schemas-check:
+    uv run python -m vox.schemas --check
+
 # --- Not the gate -----------------------------------------------------------------
 
 # The suite five times over, shuffled, to find flakes before a run does.
@@ -50,3 +58,18 @@ stress count="5":
 install-hooks:
     uv run pre-commit install
     uv run pre-commit install --hook-type commit-msg
+
+# Dictation latency: replays clips through the whole Daemon on the real models, timed from
+# key release to paste. Downloads the models on first run. Not the gate: `just check`
+# never loads a model. `clips` is a folder with a manifest.json (bench/clips is the
+# synthetic set); `out` writes the result as JSON.
+bench clips="bench/clips" out="bench-result.json":
+    uv run python -m bench run --clips {{clips}} --out {{out}}
+
+# Fail when `head`'s p50 is over 25% slower than `base`'s (both from `just bench`).
+bench-compare base head:
+    uv run python -m bench compare {{base}} {{head}}
+
+# The release gate: fail when a result misses the spec's absolute bars (run on the M5 Max).
+bench-bars result="bench-result.json":
+    uv run python -m bench bars {{result}}

@@ -1,0 +1,72 @@
+name: bench
+
+# Dictation latency on a GitHub Mac runner: the PR against main, run back to back on the
+# same machine so the runner's speed cancels out. Fails when a bucket's p50 is more than
+# 25% slower. Public repo: GitHub-hosted runners only (handbook infrastructure.md).
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "bench/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "justfile"
+      - ".github/workflows/bench.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: base
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      # The models are downloaded once and kept; downloading is not what is measured.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.vox/models
+          key: vox-models-${{ hashFiles('head/src/vox/models.py') }}
+      - run: uv sync --locked --group dev
+        working-directory: head
+      # main may not have the bench yet (this very PR adds it): then there is nothing to
+      # compare to, and the job only reports.
+      - id: base
+        run: |
+          if [ -f base/bench/__main__.py ]; then
+            (cd base && uv sync --locked --group dev)
+            echo "has=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Bench main
+        if: steps.base.outputs.has == 'true'
+        run: just bench bench/clips ../base-result.json
+        working-directory: base
+      - name: Bench the pull request
+        run: just bench bench/clips ../head-result.json
+        working-directory: head
+      - name: Compare
+        if: steps.base.outputs.has == 'true'
+        run: just bench-compare ../base-result.json ../head-result.json
+        working-directory: head
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-results
+          path: "*-result.json"
+          if-no-files-found: ignore
