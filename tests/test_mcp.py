@@ -43,7 +43,7 @@ def test_offers_vox_status() -> None:
 
 
 def test_offers_a_tool_for_every_registered_operation() -> None:
-    assert tool_names() == {f"vox_{op}" for op in OPERATIONS}
+    assert tool_names() == {f"vox_{op}" for op, spec in OPERATIONS.items() if spec.mcp}
 
 
 def test_vox_status_matches_the_cli_json(cli: CliRunner, daemon: DaemonThread) -> None:
@@ -150,3 +150,25 @@ def test_a_tool_with_arguments_offers_their_schema() -> None:
     schema = tool_schema("vox_inbox")
     assert {"agent", "wait", "timeout", "all"} <= set(schema["properties"])
     assert schema["required"] == ["agent"]
+
+
+def test_agents_can_say_and_mute_but_there_is_no_unmute() -> None:
+    names = tool_names()
+    assert {"vox_say", "vox_mute"} <= names
+    assert "vox_unmute" not in names
+
+
+def test_calling_unmute_through_mcp_is_refused_and_leaves_the_mute(
+    cli: CliRunner, daemon: DaemonThread
+) -> None:
+    assert payload(call_tool("vox_mute"))["muted"] is True
+    result = call_tool("vox_unmute")
+    assert result.is_error
+    assert payload(call_tool("vox_status"))["muted"] is True
+
+
+def test_vox_say_matches_the_cli_json(cli: CliRunner, daemon: DaemonThread) -> None:
+    cli.invoke(app, ["config", "set", "daemon.agents_allowed", "true"])
+    agent = json.loads(cli.invoke(app, ["agent", "register", "--json"]).output)
+    reply = payload(call_tool("vox_say", {"agent": agent["agent_id"], "text": "hi"}))
+    assert set(reply) == {"protocol", "ok", "id", "dropped"}

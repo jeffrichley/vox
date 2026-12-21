@@ -17,6 +17,7 @@ from vox.engine import (
     Engine,
     KeyEvent,
     MicPermissionError,
+    SpeechError,
 )
 from vox.protocol import InboxMessage
 
@@ -42,14 +43,16 @@ class FakeAudioIn:
     recording: bool = False
     opened: int = 0
     deny: bool = False
+    is_open: bool = False
 
     def open(self) -> None:
         if self.deny:
             raise MicPermissionError("denied")
         self.opened += 1
+        self.is_open = True
 
     def close(self) -> None:
-        pass
+        self.is_open = False
 
     def start(self) -> None:
         self.recording = True
@@ -93,15 +96,47 @@ class FakeSpeechToText:
 
 @dataclass
 class FakeSpeechOut:
-    """Speech output stand-in: records what was spoken."""
+    """Speech output stand-in: records what was spoken and in which voice.
 
-    spoken: list[str] = field(default_factory=list)
+    `hold` makes `speak` wait until `release()` or `stop()`, so a test can act while
+    a reply "plays"; `fail` makes it raise like a program that could not speak.
+    """
 
-    def speak(self, text: str) -> None:
-        self.spoken.append(text)
+    spoken: list[tuple[str, str]] = field(default_factory=list)
+    prepared: list[str] = field(default_factory=list)
+    stops: int = 0
+    closed: bool = False
+    fail: str | None = None
+    hold: bool = False
+    mic_closed_while_speaking: list[bool] = field(default_factory=list)
+    _release: threading.Event = field(default_factory=threading.Event)
+    _mic: "FakeAudioIn | None" = None
+
+    @property
+    def texts(self) -> list[str]:
+        return [text for text, _ in self.spoken]
+
+    def prepare(self, voice: str) -> None:
+        self.prepared.append(voice)
+
+    def speak(self, text: str, voice: str) -> None:
+        if self.fail:
+            raise SpeechError(self.fail)
+        self.spoken.append((text, voice))
+        if self._mic is not None:
+            self.mic_closed_while_speaking.append(not self._mic.is_open)
+        if self.hold:
+            self._release.wait(timeout=10)
+
+    def release(self) -> None:
+        self._release.set()
 
     def stop(self) -> None:
-        pass
+        self.stops += 1
+        self._release.set()
+
+    def close(self) -> None:
+        self.closed = True
 
 
 @dataclass
@@ -230,6 +265,7 @@ class FakeEngine:
     terminal: FakeTerminalAdapter = field(default_factory=FakeTerminalAdapter)
 
     def engine(self) -> Engine:
+        self.speech_out._mic = self.audio_in  # noqa: SLF001 - the fakes watch each other
         return Engine(
             clock=self.clock,
             audio_in=self.audio_in,

@@ -233,6 +233,37 @@ def inbox(
         console.print(f"[{message['kind']}] {message['text']}", markup=False)
 
 
+@app.command()
+def say(
+    text: Annotated[str, typer.Argument(help="A short update, a sentence or two.")],
+    agent: AgentOption,
+    *,
+    as_json: JsonFlag = False,
+) -> None:
+    """Say a short update aloud, with the agent's name first; prints its ID at once."""
+    reply = request("say", as_json, {"agent": agent, "text": text})
+    if as_json:
+        typer.echo(json.dumps(reply))
+        return
+    console.print(reply["id"] + (" (muted, not spoken)" if reply["dropped"] else ""))
+
+
+@app.command()
+def mute(*, as_json: JsonFlag = False) -> None:
+    """Silence every agent. Updates sent while muted are dropped."""
+    reply = request("mute", as_json)
+    typer.echo(
+        json.dumps(reply) if as_json else "Muted. `vox unmute` turns speech back on."
+    )
+
+
+@app.command()
+def unmute(*, as_json: JsonFlag = False) -> None:
+    """Let agents speak again. Only you can: agents have no such tool."""
+    reply = request("unmute", as_json)
+    typer.echo(json.dumps(reply) if as_json else "Unmuted.")
+
+
 def _show(value: object) -> str:
     return json.dumps(value) if isinstance(value, (list, str)) else str(value).lower()
 
