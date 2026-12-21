@@ -5,12 +5,15 @@ Mac versions arrive in later tickets. The methods here are the smallest that let
 Daemon be built around them; tickets that need more extend the Protocol and its fake.
 """
 
+import logging
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol
+
+logger = logging.getLogger("vox.engine")
 
 
 class Clock(Protocol):
@@ -204,7 +207,7 @@ class NoHotkeys:
 
 
 class NoDisplay:
-    """A display on an OS vox has no screen output for yet: shows nothing."""
+    """A display on an OS vox has no screen output for yet: notices are only logged."""
 
     def indicator(self, live: bool) -> None:
         """Show nothing."""
@@ -212,11 +215,13 @@ class NoDisplay:
     def label(self, text: str | None, detail: str | None = None) -> None:
         """Show nothing."""
 
-    def notice(self, text: str, seconds: float = NOTICE_SECONDS) -> None:
-        """Show nothing."""
+    def notice(self, text: str, seconds: float = NOTICE_SECONDS) -> None:  # noqa: ARG002 - no screen to time it on
+        """Log the notice, there being no screen."""
+        logger.info("notice: %s", text)
 
     def notify(self, title: str, text: str) -> None:
-        """Show nothing."""
+        """Log the notification, there being no screen."""
+        logger.info("notification: %s: %s", title, text)
 
     def play(self, cue: Cue) -> None:
         """Play nothing."""

@@ -72,6 +72,11 @@ dotted (`speaking.voice`). Schemas: [`config_list.json`](../schemas/config_list.
 - `config_set {key, value, who}` → `{key, value, restart_only, message}`; `who` names
   the person, CLI or agent for the log (default `cli`). Restart-only settings reply
   `"message": "takes effect on restart"`.
+- Over MCP, `vox_config_list/get/set` return the same JSON. The Surface sets `who` to
+  `agent <name>` itself (the name is the optional `who` argument, else the MCP client's
+  name), so an agent cannot pose as the person. An agent's change is logged with that
+  `who` and shows an on-screen notice ("Travel set voice → alba"); nothing is spoken.
+  Changes are global: no per-agent overrides.
 
 `vox config edit` opens the file in `$VISUAL`/`$EDITOR`; the Daemon picks up the edit.
 
@@ -114,3 +119,12 @@ the modifiers, `space` and `f1`..`f12`) is refused `invalid_setting`.
 
 Without Accessibility the Daemon still runs: it shows a notice saying how to grant it
 and the hotkeys stay off. That is the `accessibility_permission_needed` error kind.
+
+## Privacy and reports
+
+`vox status --json` gains `update_available` (a newer released version, or `null`) from
+the daily update check, which `daemon.check_for_updates` turns off. A crash inside an
+operation answers `internal_error`; the crash report is written to the Daemon's log
+folder (type and frames, no message). `vox report [--output FILE]` is local only, with
+no protocol operation: it zips the version, OS, settings, logs without `debug` lines
+and crash reports.

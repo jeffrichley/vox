@@ -240,6 +240,8 @@ class DaemonThread:
             raise TimeoutError("test Daemon did not start")
 
     def stop(self) -> None:
+        if not self._thread.is_alive():
+            return
         self.daemon.stop()
         self._thread.join(timeout=10)
 

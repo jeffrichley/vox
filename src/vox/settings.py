@@ -36,6 +36,7 @@ logger = logging.getLogger("vox.settings")
 
 CURRENT_VERSION = 1
 HAND_EDIT = "hand edit"
+AGENT_PREFIX = "agent "
 HEADER = "# vox settings. Edit by hand or with `vox config`; comments are kept.\n"
 
 
@@ -137,6 +138,8 @@ class DaemonSettings(_Section):
     """The Daemon itself."""
 
     socket: str = setting("", restart_only=True)  # empty: in the vox home
+    check_for_updates: bool = setting(True)  # daily, sends only version and OS
+    log_level: Literal["info", "debug"] = setting("info")  # debug may log text
 
 
 class Settings(_Section):
@@ -172,6 +175,11 @@ class SettingsError(Exception):
         super().__init__(message)
         self.kind = kind
         self.message = message
+
+
+def agent_who(name: str) -> str:
+    """The `who` of a change an agent called `name` made."""
+    return f"{AGENT_PREFIX}{name}"
 
 
 @dataclass(frozen=True)

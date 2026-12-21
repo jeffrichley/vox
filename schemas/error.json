@@ -31,7 +31,8 @@
         "invalid_request",
         "unknown_setting",
         "invalid_setting",
-        "settings_invalid"
+        "settings_invalid",
+        "internal_error"
       ],
       "title": "ErrorKind",
       "type": "string"
