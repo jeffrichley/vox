@@ -321,7 +321,7 @@ def install_claude_code() -> None:
 
 @hook_app.command(name="claude-code")
 def hook_claude_code(step: str) -> None:
-    """Run one Claude Code hook step (`start` or `wait`); the event JSON is on stdin."""
+    """Run one Claude Code hook step (`start`, `wait` or `end`); the event JSON is on stdin."""
     code = claude_code.run_hook(step, sys.stdin, sys.stderr, sys.stdout)
     raise typer.Exit(code=code)
 

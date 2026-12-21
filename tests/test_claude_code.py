@@ -77,13 +77,25 @@ def test_claude_code_is_a_pull_only_adapter_the_real_engine_runs() -> None:
 # --- the plugin -------------------------------------------------------------------
 
 
+def test_the_plugin_closes_the_session_at_session_end(tmp_path: Path) -> None:
+    root = claude_code.write_plugin(tmp_path, "/bin/vox", "1.2.3")
+    config = json.loads(
+        (root / "plugins/vox/hooks/hooks.json").read_text(encoding="utf-8")
+    )["hooks"]
+    [end] = [h for g in config["SessionEnd"] for h in g["hooks"]]
+    assert end["command"].endswith("hook claude-code end")
+    assert not end.get("asyncRewake")
+
+
 def test_the_plugin_arms_a_waiting_hook_on_all_three_events(tmp_path: Path) -> None:
     root = claude_code.write_plugin(tmp_path, "/bin/vox", "1.2.3")
     config = json.loads(
         (root / "plugins/vox/hooks/hooks.json").read_text(encoding="utf-8")
     )["hooks"]
-    assert set(config) == {"SessionStart", "PostToolUse", "Stop"}
+    assert set(config) == {"SessionStart", "PostToolUse", "Stop", "SessionEnd"}
     for name, groups in config.items():
+        if name == "SessionEnd":
+            continue
         waits = [h for g in groups for h in g["hooks"] if h.get("asyncRewake")]
         assert len(waits) == 1, name
         assert waits[0]["rewakeSummary"] == "🎙 vox"
@@ -238,6 +250,59 @@ def test_start_stays_quiet_when_agents_are_not_allowed(
 def test_start_stays_quiet_with_no_daemon(cli: CliRunner) -> None:
     result = hook(cli, "start", interactive())
     assert (result.exit_code, result.stdout) == (0, "")
+
+
+# --- ending -----------------------------------------------------------------------
+
+
+def test_session_end_unregisters_the_session(
+    cli: CliRunner, allowed: DaemonThread
+) -> None:
+    hook(cli, "start", interactive())
+    agent = agent_of()
+    assert [a.id for a in allowed.daemon.agents.running()] == [agent]
+    result = hook(cli, "end", interactive())
+    assert (result.exit_code, result.stdout) == (0, "")
+    assert allowed.daemon.agents.running() == []
+
+
+def test_a_resumed_session_after_end_is_the_same_agent(
+    cli: CliRunner, allowed: DaemonThread
+) -> None:
+    hook(cli, "start", interactive())
+    agent = agent_of()
+    hook(cli, "end", interactive())
+    hook(cli, "start", interactive())
+    assert [a.id for a in allowed.daemon.agents.running()] == [agent]
+
+
+def test_end_leaves_other_sessions_running(
+    cli: CliRunner, allowed: DaemonThread
+) -> None:
+    hook(cli, "start", interactive(), session="other")
+    hook(cli, "start", interactive())
+    hook(cli, "end", interactive())
+    assert [a.session for a in allowed.daemon.agents.running()] == ["other"]
+
+
+def test_end_stays_quiet_with_no_daemon(cli: CliRunner) -> None:
+    result = hook(cli, "end", interactive())
+    assert (result.exit_code, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_end_stays_quiet_when_agents_are_not_allowed(
+    cli: CliRunner, daemon: DaemonThread
+) -> None:
+    result = hook(cli, "end", interactive())
+    assert (result.exit_code, result.stdout) == (0, "")
+
+
+def test_a_scripted_session_end_is_ignored(
+    cli: CliRunner, allowed: DaemonThread
+) -> None:
+    result = hook(cli, "end", {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+    assert result.exit_code == 0
+    assert not agent_registered("s1")
 
 
 # --- waiting ----------------------------------------------------------------------

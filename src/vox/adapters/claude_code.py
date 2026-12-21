@@ -3,9 +3,11 @@
 Claude Code only pulls: a hook on `SessionStart`, `PostToolUse` and `Stop` runs with
 `asyncRewake`, waits on the Daemon's Inbox, and exits 2 with the message on stderr, which
 Claude Code hands to the session (waking it if idle, or between tool calls if working).
-So the adapter is `wait_only`: the core never pushes to it.
+So the adapter is `wait_only`: the core never pushes to it. A `SessionEnd` hook
+unregisters the session, so its messages wait for it to resume.
 """
 
+import contextlib
 import json
 import os
 import shlex
@@ -117,7 +119,7 @@ def hook_command(vox: str, step: str) -> str:
 
 
 def hooks_config(vox: str) -> dict[str, Any]:
-    """The plugin's `hooks.json`: register at SessionStart, wait on all three events."""
+    """The plugin's `hooks.json`: register, wait, and unregister at SessionEnd."""
     wait = {
         "type": "command",
         "command": hook_command(vox, "wait"),
@@ -126,11 +128,13 @@ def hooks_config(vox: str) -> dict[str, Any]:
         "rewakeSummary": SUMMARY,
     }
     register = {"type": "command", "command": hook_command(vox, "start")}
+    unregister = {"type": "command", "command": hook_command(vox, "end")}
     return {
         "hooks": {
             "SessionStart": [{"hooks": [register, wait]}],
             "PostToolUse": [{"hooks": [wait]}],
             "Stop": [{"hooks": [wait]}],
+            "SessionEnd": [{"hooks": [unregister]}],
         }
     }
 
@@ -270,6 +274,17 @@ def hook_start(event: Mapping[str, Any], env: Mapping[str, str]) -> str:
     )
 
 
+def hook_end(event: Mapping[str, Any], env: Mapping[str, str]) -> None:
+    """SessionEnd: unregister the session; quiet when vox is off or agents aren't allowed."""
+    if not is_interactive(env):
+        return
+    try:
+        agent = register_session(event, env)["agent_id"]
+        client.call("unregister", {"agent": agent})
+    except ProtocolError:
+        return  # no Daemon, or agents not allowed: nothing to close
+
+
 def _alive_windows(pid: int) -> bool:  # pragma: no cover
     """Windows has no signal 0 (`os.kill` would terminate it): ask for the exit code."""
     import ctypes  # noqa: PLC0415
@@ -375,8 +390,12 @@ def hook_wait(
 
 def run_hook(step: str, stdin: TextIO, err: TextIO, out: TextIO) -> int:
     """Run `vox hook claude-code <step>` with Claude Code's event JSON on `stdin`."""
-    event = json.load(stdin)
     env = os.environ
+    if step == "end":
+        with contextlib.suppress(ValueError, KeyError, OSError):  # never block closing
+            hook_end(json.load(stdin), env)
+        return 0
+    event = json.load(stdin)
     if step == "start":
         text = hook_start(event, env)
         if text:
