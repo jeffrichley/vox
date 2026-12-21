@@ -43,6 +43,7 @@ class ErrorKind(StrEnum):
     UNKNOWN_SETTING = "unknown_setting"
     INVALID_SETTING = "invalid_setting"
     SETTINGS_INVALID = "settings_invalid"
+    INTERNAL_ERROR = "internal_error"
 
 
 FIX_IT: dict[ErrorKind, str] = {
@@ -73,6 +74,10 @@ FIX_IT: dict[ErrorKind, str] = {
     ErrorKind.INVALID_SETTING: "That value does not fit the setting.",
     ErrorKind.SETTINGS_INVALID: (
         "Fix it with `vox config edit`; the last good settings keep running."
+    ),
+    ErrorKind.INTERNAL_ERROR: (
+        "vox hit an unexpected error and wrote a crash report. "
+        "Run `vox report` to bundle it for a GitHub issue."
     ),
 }
 
@@ -126,6 +131,7 @@ class StatusReply(Reply):
     pending_questions: int
     settings_error: str | None = None
     settings_warnings: list[str] = Field(default_factory=list)
+    update_available: str | None = None
 
 
 class StartReply(Reply):

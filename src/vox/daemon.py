@@ -9,18 +9,21 @@ CLI/MCP twins, so a new operation touches nothing in this file's core.
 import asyncio
 import contextlib
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from importlib.metadata import version
 from os import getpid
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from pydantic import ValidationError
 
+from vox import logs, updates
 from vox.connection import AlreadyListeningError, Endpoint
-from vox.engine import Engine, MicPermissionError
+from vox.engine import SAMPLE_RATE, Engine, MicPermissionError
 from vox.protocol import (
     ConfigGetReply,
     ConfigListReply,
@@ -36,6 +39,8 @@ from vox.protocol import (
     TextReply,
 )
 from vox.settings import SettingsError, SettingsStore, default_path
+
+logger = logging.getLogger("vox.daemon")
 
 
 class DaemonAlreadyRunningError(Exception):
@@ -70,23 +75,35 @@ def operation(name: str, reply: type[Reply]) -> Callable[[Handler], Handler]:
 class Daemon:
     """Owns the Engine and the local connection."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # each is one independent seam, keyword-only past the first four
         self,
         engine: Engine,
         endpoint: Endpoint,
         settings: SettingsStore | None = None,
         poll_seconds: float = 0.5,
+        *,
+        fetch_latest: updates.Fetch | None = None,
+        log_directory: Path | None = None,
     ) -> None:
         """Build a Daemon on `engine`, to listen at `endpoint`.
 
         `settings` is the live settings other code reads (`daemon.settings.current`)
         and subscribes to; by default the person's file at the OS config path. The
         file is checked for hand edits every `poll_seconds`.
+
+        `fetch_latest` asks where the newest vox is, for the daily update check; none
+        means the check never goes online. Logs go to `log_directory`, by default the
+        OS log folder.
         """
         self.engine = engine
         self.endpoint = endpoint
         self.settings = settings or SettingsStore(default_path())
         self.poll_seconds = poll_seconds
+        self.fetch_latest = fetch_latest
+        self.log_directory = log_directory or logs.log_dir()
+        self.update_available: str | None = None
+        """A newer released version of vox, if the update check found one."""
+        self._update_state = updates.UpdateState(endpoint.path.parent)
         self.started_at: datetime = engine.clock.now()
         self._stop: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -115,7 +132,15 @@ class Daemon:
         self._loop = asyncio.get_running_loop()
         self._stop = asyncio.Event()
         self.started_at = self.engine.clock.now()
+        log = logs.attach(self.log_directory, self.settings.current.daemon.log_level)
+        unsubscribe = self.settings.subscribe(
+            lambda event: (
+                log.set_level(event.new) if event.key == "daemon.log_level" else None
+            )
+        )
+        logger.info("daemon started (vox %s)", version("vox-core"))
         watcher = asyncio.create_task(self._watch_settings())
+        updater = asyncio.create_task(self._watch_updates())
         try:
             await asyncio.to_thread(self.engine.voice_detector.prepare)
             await asyncio.to_thread(self.engine.speech_to_text.prepare)
@@ -127,11 +152,49 @@ class Daemon:
             await self._stop.wait()
         finally:
             watcher.cancel()
+            updater.cancel()
             server.close()
             await server.wait_closed()
             self.endpoint.cleanup()
             if self._mic_open:
                 self.engine.audio_in.close()
+            logger.info("daemon stopped")
+            unsubscribe()
+            log.close()
+
+    async def _watch_updates(self) -> None:
+        while True:
+            await self.check_for_update_if_due()
+            await asyncio.sleep(3600)
+
+    async def check_for_update_if_due(self) -> None:
+        """Ask for the newest vox if the check is on and a day has passed.
+
+        Sends the vox version and the OS, nothing else. A failed check is retried the
+        next day.
+        """
+        if (
+            self.fetch_latest is None
+            or not self.settings.current.daemon.check_for_updates
+        ):
+            return
+        now = self.engine.clock.now()
+        checked, latest = self._update_state.load()
+        if checked is None or now - checked >= updates.INTERVAL:
+            try:
+                latest = await asyncio.to_thread(
+                    self.fetch_latest, version("vox-core"), updates.os_name()
+                )
+            except (OSError, ValueError, KeyError):
+                logger.info("update check failed")
+            else:
+                logger.info("update check done, latest is %s", latest)
+            with contextlib.suppress(OSError):
+                self._update_state.save(now, latest)
+        current = version("vox-core")
+        self.update_available = (
+            latest if latest and updates.newer(latest, current) else None
+        )
 
     async def _watch_settings(self) -> None:
         while True:
@@ -159,7 +222,16 @@ class Daemon:
             reply = await self._run(line)
             return reply.model_dump_json().encode()
         except ProtocolError as error:
+            logger.warning("refused: %s", error.kind)
             return error.reply().model_dump_json().encode()
+        except Exception as error:  # a crash: written locally, the Daemon lives on
+            logs.write_crash(self.log_directory, error, self.engine.clock.now())
+            return (
+                ProtocolError(ErrorKind.INTERNAL_ERROR)
+                .reply()
+                .model_dump_json()
+                .encode()
+            )
 
     async def _run(self, line: bytes) -> Reply:
         try:
@@ -189,6 +261,7 @@ async def status(daemon: Daemon, args: dict[str, Any]) -> StatusReply:  # noqa: 
         pending_questions=0,
         settings_error=daemon.settings.error,
         settings_warnings=daemon.settings.warnings,
+        update_available=daemon.update_available,
     )
 
 
@@ -246,11 +319,11 @@ async def config_set(daemon: Daemon, args: dict[str, Any]) -> ConfigSetReply:
     except SettingsError as error:
         raise _refuse(error) from error
     restart_only = store.restart_only(key)
+    message = "takes effect on restart" if restart_only else None
+    if key == "daemon.log_level" and args["value"] == "debug":
+        message = logs.DEBUG_WARNING
     return ConfigSetReply(
-        key=key,
-        value=store.get(key),
-        restart_only=restart_only,
-        message="takes effect on restart" if restart_only else None,
+        key=key, value=store.get(key), restart_only=restart_only, message=message
     )
 
 
@@ -262,6 +335,7 @@ async def start(daemon: Daemon, args: dict[str, Any]) -> StartReply:  # noqa: AR
     daemon.open_mic()
     daemon.dictation_id = uuid4().hex[:8]
     daemon.engine.audio_in.start()
+    logger.info("dictation %s started", daemon.dictation_id)
     return StartReply(dictation_id=daemon.dictation_id)
 
 
@@ -272,6 +346,7 @@ async def stop(daemon: Daemon, args: dict[str, Any]) -> StopReply:  # noqa: ARG0
     if dictation_id is None:
         raise ProtocolError(ErrorKind.INVALID_REQUEST, "No Dictation is running.")
     engine = daemon.engine
+    began = engine.clock.now()
     engine.audio_in.stop()
     daemon.dictation_id = None
     chunks = []
@@ -284,6 +359,15 @@ async def stop(daemon: Daemon, args: dict[str, Any]) -> StopReply:  # noqa: ARG0
         else ""
     )
     daemon.last_text = text
+    took_ms = int((engine.clock.now() - began).total_seconds() * 1000)
+    logger.info(
+        "dictation %s ended: %d ms of speech, %d characters, took %d ms",
+        dictation_id,
+        len(audio) * 1000 // (SAMPLE_RATE * 2),
+        len(text),
+        took_ms,
+    )
+    logs.debug_text(logger, f"dictation {dictation_id} text", text)
     return StopReply(dictation_id=dictation_id, text=text)
 
 

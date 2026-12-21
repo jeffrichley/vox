@@ -119,6 +119,8 @@ class DaemonSettings(_Section):
     """The Daemon itself."""
 
     socket: str = setting("", restart_only=True)  # empty: in the vox home
+    check_for_updates: bool = setting(True)  # daily, sends only version and OS
+    log_level: Literal["info", "debug"] = setting("info")  # debug may log text
 
 
 class Settings(_Section):
