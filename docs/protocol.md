@@ -72,6 +72,11 @@ dotted (`speaking.voice`). Schemas: [`config_list.json`](../schemas/config_list.
 - `config_set {key, value, who}` → `{key, value, restart_only, message}`; `who` names
   the person, CLI or agent for the log (default `cli`). Restart-only settings reply
   `"message": "takes effect on restart"`.
+- Over MCP, `vox_config_list/get/set` return the same JSON. The Surface sets `who` to
+  `agent <name>` itself (the name is the optional `who` argument, else the MCP client's
+  name), so an agent cannot pose as the person. An agent's change is logged with that
+  `who` and shows an on-screen notice ("Travel set voice → alba"); nothing is spoken.
+  Changes are global: no per-agent overrides.
 
 `vox config edit` opens the file in `$VISUAL`/`$EDITOR`; the Daemon picks up the edit.
 

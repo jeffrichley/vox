@@ -27,6 +27,7 @@ logger = logging.getLogger("vox.settings")
 
 CURRENT_VERSION = 1
 HAND_EDIT = "hand edit"
+AGENT_PREFIX = "agent "
 HEADER = "# vox settings. Edit by hand or with `vox config`; comments are kept.\n"
 
 
@@ -156,6 +157,11 @@ class SettingsError(Exception):
         super().__init__(message)
         self.kind = kind
         self.message = message
+
+
+def agent_who(name: str) -> str:
+    """The `who` of a change an agent called `name` made."""
+    return f"{AGENT_PREFIX}{name}"
 
 
 @dataclass(frozen=True)

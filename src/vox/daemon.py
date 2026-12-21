@@ -22,6 +22,8 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from vox import logs, updates
+from vox.cleanup import WORD_LIST_FILE, read_word_list
+from vox.cleanup import clean as clean_text
 from vox.connection import AlreadyListeningError, Endpoint
 from vox.engine import SAMPLE_RATE, Engine, MicPermissionError
 from vox.protocol import (
@@ -38,7 +40,13 @@ from vox.protocol import (
     StopReply,
     TextReply,
 )
-from vox.settings import SettingsError, SettingsStore, default_path
+from vox.settings import (
+    AGENT_PREFIX,
+    ChangeEvent,
+    SettingsError,
+    SettingsStore,
+    default_path,
+)
 
 logger = logging.getLogger("vox.daemon")
 
@@ -112,6 +120,14 @@ class Daemon:
         self.last_text = ""
         """The text of the last Dictation."""
         self._mic_open = False
+        self.settings.subscribe(self._announce_agent_change)
+
+    def _announce_agent_change(self, event: ChangeEvent) -> None:
+        """Show the person a setting an agent changed; nothing is spoken."""
+        if event.who.startswith(AGENT_PREFIX):
+            agent = event.who.removeprefix(AGENT_PREFIX)
+            name = event.key.partition(".")[2]
+            self.engine.notifier.notify(f"{agent} set {name} → {event.new}")
 
     def open_mic(self) -> None:
         """Open the mic if it is not open; raises ProtocolError without permission."""
@@ -122,6 +138,19 @@ class Daemon:
         except MicPermissionError as error:
             raise ProtocolError(ErrorKind.MIC_PERMISSION_NEEDED) from error
         self._mic_open = True
+
+    def clean(self, text: str) -> str:
+        """`text` cleaned up as the `[engine]` settings say (read fresh each time)."""
+        engine = self.settings.current.engine
+        words: list[str] = []
+        if engine.word_list:
+            path = (
+                Path(engine.word_list_path)
+                if engine.word_list_path
+                else self.settings.path.parent / WORD_LIST_FILE
+            )
+            words = read_word_list(path)
+        return clean_text(text, words=words, fillers=engine.filler_cleanup)
 
     async def serve(self, on_ready: Callable[[], None] | None = None) -> None:
         """Listen until `stop()`; raises DaemonAlreadyRunningError if one is up."""
@@ -358,6 +387,7 @@ async def stop(daemon: Daemon, args: dict[str, Any]) -> StopReply:  # noqa: ARG0
         if audio
         else ""
     )
+    text = daemon.clean(text)
     daemon.last_text = text
     took_ms = int((engine.clock.now() - began).total_seconds() * 1000)
     logger.info(
