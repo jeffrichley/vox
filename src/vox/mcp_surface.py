@@ -16,7 +16,7 @@ from mcp.server.stdio import stdio_server
 
 from vox import client
 from vox.daemon import OPERATIONS, Operation
-from vox.protocol import ErrorKind, ProtocolError
+from vox.protocol import ProtocolError, no_such_operation
 from vox.settings import agent_who
 
 TOOL_PREFIX = "vox_"
@@ -71,9 +71,7 @@ async def _call_tool(
             or op not in OPERATIONS
             or not OPERATIONS[op].mcp
         ):
-            raise ProtocolError(
-                ErrorKind.INVALID_REQUEST, f"No tool named `{params.name}`."
-            )
+            raise no_such_operation(op)
         args = _with_who(ctx, op, params.arguments)
         reply = await asyncio.to_thread(client.call, op, args)
     except ProtocolError as error:

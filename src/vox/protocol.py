@@ -124,6 +124,21 @@ class ProtocolError(Exception):
         return ErrorReply(error=ErrorBody(kind=self.kind, message=self.message))
 
 
+def missing_argument(name: str) -> ProtocolError:
+    """The refusal for a request that leaves out `name`."""
+    return ProtocolError(ErrorKind.INVALID_REQUEST, f"`{name}` is required.")
+
+
+def no_dictation_running() -> ProtocolError:
+    """The refusal for ending a Dictation when none runs."""
+    return ProtocolError(ErrorKind.INVALID_REQUEST, "No Dictation is running.")
+
+
+def no_such_operation(name: str) -> ProtocolError:
+    """The refusal for a request naming an operation (or MCP tool) there is not."""
+    return ProtocolError(ErrorKind.INVALID_REQUEST, f"No operation named `{name}`.")
+
+
 class DaemonInfo(BaseModel):
     """Which Daemon answered."""
 

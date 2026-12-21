@@ -81,6 +81,9 @@ from vox.protocol import (
     TextReply,
     UnregisterArgs,
     UnregisterReply,
+    missing_argument,
+    no_dictation_running,
+    no_such_operation,
 )
 from vox.router import Look, Router
 from vox.settings import (
@@ -208,7 +211,7 @@ class Daemon:
         """Whether every agent is silenced; state kept across restarts, not a setting."""
         self.speaker = Speaker(
             engine.speech_out,
-            voice=self._voice,
+            voice=self.require_voice,
             dictating=lambda: self.dictation_id is not None,
             mic_off=self._close_mic,
             mic_on=self._reopen_mic,
@@ -303,7 +306,7 @@ class Daemon:
         """End the running Dictation: its ID and what was said."""
         dictation_id = self.dictation_id
         if dictation_id is None:
-            raise ProtocolError(ErrorKind.INVALID_REQUEST, "No Dictation is running.")
+            raise no_dictation_running()
         engine = self.engine
         began = engine.clock.now()
         self._deliveries += 1
@@ -664,7 +667,7 @@ class Daemon:
             self.engine.clock.now(), self.settings.current.inbox.message_lifetime_days
         )
 
-    def agent_for(self, agent_id: str) -> Agent:
+    def require_agent(self, agent_id: str) -> Agent:
         """The registered agent `agent_id`, after forgetting what outlived its time."""
         self.forget_expired()
         agent = self.agents.get(agent_id)
@@ -703,7 +706,7 @@ class Daemon:
         message with the waiting call. A push the harness refuses leaves the message
         there too.
         """
-        agent = self.agent_for(agent_id)
+        agent = self.require_agent(agent_id)
         now = self.engine.clock.now()
         message = self.agents.add_message(
             agent_id, kind, text, question_id, now, reply_aloud=reply_aloud
@@ -735,7 +738,7 @@ class Daemon:
         Daemon stops. `include_read` returns delivered messages too, without waiting
         if there are any.
         """
-        self.agent_for(agent_id)
+        self.require_agent(agent_id)
         await self.expire_questions()
         seconds = (
             self.settings.current.inbox.waiting_call_seconds
@@ -777,7 +780,7 @@ class Daemon:
             name = event.key.partition(".")[2]
             self.engine.display.notice(f"{agent} set {name} → {event.new}")
 
-    def _voice(self) -> str:
+    def require_voice(self) -> str:
         """The voice the `[speaking]` settings name, as the speech program takes it."""
         speaking = self.settings.current.speaking
         try:
@@ -987,9 +990,7 @@ class Daemon:
             ) from error
         spec = OPERATIONS.get(request.op)
         if spec is None:
-            raise ProtocolError(
-                ErrorKind.INVALID_REQUEST, f"No operation named `{request.op}`."
-            )
+            raise no_such_operation(request.op)
         if spec.args is None:
             return await spec.handler(self, request.args)
         try:
@@ -1038,10 +1039,11 @@ def _config_asker(daemon: Daemon, args: dict[str, Any]) -> str:
     return who if isinstance(who, str) else "cli"
 
 
-def _key(args: dict[str, Any]) -> str:
+def require_key(args: dict[str, Any]) -> str:
+    """The `key` argument, or the refusal that it is missing."""
     key = args.get("key")
     if not isinstance(key, str):
-        raise ProtocolError(ErrorKind.INVALID_REQUEST, "`key` is required.")
+        raise missing_argument("key")
     return key
 
 
@@ -1065,7 +1067,7 @@ async def config_list(daemon: Daemon, args: dict[str, Any]) -> ConfigListReply:
 async def config_get(daemon: Daemon, args: dict[str, Any]) -> ConfigGetReply:
     """One setting."""
     _config_asker(daemon, args)
-    store, key = daemon.settings, _key(args)
+    store, key = daemon.settings, require_key(args)
     try:
         value = store.get(key)
     except SettingsError as error:
@@ -1081,10 +1083,10 @@ async def config_get(daemon: Daemon, args: dict[str, Any]) -> ConfigGetReply:
 @operation("config_set", reply=ConfigSetReply)
 async def config_set(daemon: Daemon, args: dict[str, Any]) -> ConfigSetReply:
     """Change one setting; `who` names the person, CLI or agent that asked."""
-    store, key = daemon.settings, _key(args)
+    store, key = daemon.settings, require_key(args)
     who = args.get("who", "cli")
     if "value" not in args or not isinstance(who, str):
-        raise ProtocolError(ErrorKind.INVALID_REQUEST, "`value` is required.")
+        raise missing_argument("value")
     if _config_asker(daemon, args).startswith(AGENT_PREFIX) and key == AGENT_ACCESS_KEY:
         raise ProtocolError(
             ErrorKind.AGENTS_NOT_ALLOWED, f"Only the person can change `{key}`."
@@ -1159,7 +1161,7 @@ async def register(daemon: Daemon, args: RegisterArgs) -> RegisterReply:
 async def rename(daemon: Daemon, args: RenameArgs) -> RenameReply:
     """Rename this agent when the person tells you a name ("call yourself docs"); vox adds a number if another agent has it, and replies with the name it set."""
     daemon.require_agents_allowed()
-    agent = daemon.agent_for(args.agent)
+    agent = daemon.require_agent(args.agent)
     named = daemon.agents.rename(agent.id, args.name.strip() or agent.name)
     daemon.engine.display.notice(f"{agent.name} is now called {named.name}")
     return RenameReply(agent_id=named.id, name=named.name)
@@ -1169,7 +1171,7 @@ async def rename(daemon: Daemon, args: RenameArgs) -> RenameReply:
 async def unregister(daemon: Daemon, args: UnregisterArgs) -> UnregisterReply:
     """Tell vox this agent session closed; its messages wait until it resumes."""
     daemon.require_agents_allowed()
-    agent = daemon.agent_for(args.agent)
+    agent = daemon.require_agent(args.agent)
     daemon.agents.close_session(agent.id, daemon.engine.clock.now())
     adapter = daemon.adapter_for(agent)
     if adapter:
@@ -1191,7 +1193,7 @@ async def inbox(daemon: Daemon, args: InboxArgs) -> InboxReply:
 async def say(daemon: Daemon, args: SayArgs) -> SayReply:
     """Say a short update aloud, with your name first. Returns an ID at once; nothing is read back. Dropped while the person has muted speech."""
     daemon.require_agents_allowed()
-    agent = daemon.agent_for(args.agent)
+    agent = daemon.require_agent(args.agent)
     speaking = daemon.settings.current.speaking
     utterance_id = uuid4().hex[:8]
     if daemon.mute.muted or not speaking.enabled:
@@ -1220,7 +1222,7 @@ async def unmute(daemon: Daemon, args: dict[str, Any]) -> MuteReply:  # noqa: AR
 async def ask(daemon: Daemon, args: AskArgs) -> AskReply:
     """Put a Question to the person and keep working; returns its question ID at once. The answer arrives in your Inbox as an `answer` message (or `expired` if you set a timeout)."""
     daemon.require_agents_allowed()
-    agent = daemon.agent_for(args.agent)
+    agent = daemon.require_agent(args.agent)
     timeout = (
         daemon.settings.current.questions.timeout_seconds
         if args.timeout is None

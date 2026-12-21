@@ -197,3 +197,23 @@ def test_launch_editor_runs_the_configured_editor(
 def test_config_with_no_daemon_fails_daemon_not_running(cli: CliRunner) -> None:
     result = cli.invoke(app, ["config", "list", "--json"])
     assert json.loads(result.output)["error"]["kind"] == "daemon_not_running"
+
+
+@pytest.mark.parametrize(
+    ("op", "args", "missing"),
+    [
+        ("config_get", {}, "key"),
+        ("config_set", {"value": "x"}, "key"),
+        ("config_set", {"key": "speaking.voice"}, "value"),
+    ],
+)
+def test_a_request_without_its_key_or_value_is_invalid_and_names_it(
+    daemon: DaemonThread, op: str, args: dict[str, str], missing: str
+) -> None:
+    from vox import client
+    from vox.protocol import ErrorKind, ProtocolError
+
+    with pytest.raises(ProtocolError) as refused:
+        client.call(op, args)
+    assert refused.value.kind == ErrorKind.INVALID_REQUEST
+    assert f"`{missing}`" in refused.value.message
