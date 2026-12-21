@@ -3,12 +3,13 @@
 The Speaker keeps a queue of Utterances and plays them through the Engine's
 `SpeechOut`. Two seams are left for later tickets: Questions join the same queue
 with another `kind` and can `cut()` what plays (barge-in), and `_next` is the one
-place that picks which Utterance goes first (speaking order across agents).
+place that picks which Utterance goes first (speaking order across agents: the
+`[speaking] order` setting, Questions, the agent in focus, the oldest).
 """
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -18,6 +19,7 @@ from vox.engine import SpeechOut
 logger = logging.getLogger("vox.speaker")
 
 DICTATION_POLL_SECONDS = 0.05
+MIN_TO_CHOOSE = 2
 
 
 @dataclass(frozen=True)
@@ -28,7 +30,17 @@ class Utterance:
     agent_id: str
     text: str
     """What is said, the agent's name already first."""
-    kind: Literal["update"] = "update"
+    kind: Literal["question", "update"] = "update"
+
+
+def _fits(rule: str, utterance: Utterance, focused: str | None) -> bool:
+    match rule:
+        case "questions":
+            return utterance.kind == "question"
+        case "focused":
+            return focused is not None and utterance.agent_id == focused
+        case _:  # "oldest": the first one queued
+            return True
 
 
 class Speaker:
@@ -43,12 +55,19 @@ class Speaker:
         mic_off: Callable[[], None],
         mic_on: Callable[[], None],
         on_error: Callable[[str], None],
+        order: Callable[[], Sequence[str]] = lambda: ("questions", "focused", "oldest"),
+        focused: Callable[[], str | None] = lambda: None,
+        on_start: Callable[[Utterance], None] = lambda _: None,
+        on_end: Callable[[Utterance], None] = lambda _: None,
     ) -> None:
         """Speak through `out` with the voice `voice()` names at each play.
 
         `dictating()` says whether the person is dictating (replies wait). `mic_off`
         and `mic_on` close and reopen the mic around speech. `on_error` hears why a
-        reply could not be spoken.
+        reply could not be spoken. `order()` is the speaking order (`questions`, `focused`,
+        `oldest`); `focused()` names the agent in focus (it may block: it runs on a
+        thread, and only when two or more replies wait). `on_start` and `on_end` hear
+        each Utterance as it begins and ends.
         """
         self._out = out
         self._voice = voice
@@ -56,6 +75,10 @@ class Speaker:
         self._mic_off = mic_off
         self._mic_on = mic_on
         self._on_error = on_error
+        self._order = order
+        self._focused = focused
+        self._on_start = on_start
+        self._on_end = on_end
         self._queue: list[Utterance] = []
         self._wake = asyncio.Event()
         self.speaking: Utterance | None = None
@@ -88,8 +111,27 @@ class Speaker:
         """
         self._out.prepare(self._voice())
 
-    def _next(self) -> Utterance:
+    def _next(self, focused: str | None = None) -> Utterance:
+        """Take the Utterance to speak: the first that fits the earliest rule in `order`.
+
+        `oldest` (and anything the order leaves out) falls back to the oldest queued.
+        """
+        for rule in self._order():
+            for utterance in self._queue:
+                if _fits(rule, utterance, focused):
+                    self._queue.remove(utterance)
+                    return utterance
         return self._queue.pop(0)
+
+    async def _in_focus(self) -> str | None:
+        """Who is in focus, asked only when the answer can change the pick."""
+        if len(self._queue) < MIN_TO_CHOOSE or "focused" not in self._order():
+            return None
+        try:
+            return await asyncio.to_thread(self._focused)
+        except Exception:  # not knowing the focus must not stop the queue
+            logger.exception("could not read focus")
+            return None
 
     async def run(self) -> None:
         """Speak until cancelled."""
@@ -98,6 +140,13 @@ class Speaker:
             self._wake.clear()
             await self._drain()
 
+    @staticmethod
+    def _notify(hear: Callable[[Utterance], None], utterance: Utterance) -> None:
+        try:
+            hear(utterance)
+        except Exception:  # a listener failing must not stop the queue
+            logger.exception("speaker listener failed for %s", utterance.id)
+
     async def _drain(self) -> None:
         spoke = False
         while self._queue:
@@ -105,11 +154,12 @@ class Speaker:
                 await asyncio.sleep(DICTATION_POLL_SECONDS)
             if not self._queue:  # muted while we waited
                 break
-            utterance = self._next()
+            utterance = self._next(await self._in_focus())
             if not spoke:
                 self._mic_off()  # turn-based: no echo to cancel
                 spoke = True
             self.speaking = utterance
+            self._notify(self._on_start, utterance)
             try:
                 await asyncio.to_thread(self._out.speak, utterance.text, self._voice())
             except Exception as error:  # a voice failing must not stop the queue
@@ -117,6 +167,7 @@ class Speaker:
                 self._on_error(str(error))
             finally:
                 self.speaking = None
+                self._notify(self._on_end, utterance)
             logs.debug_text(logger, f"spoke {utterance.id}", utterance.text)
         if spoke:
             self._mic_on()
