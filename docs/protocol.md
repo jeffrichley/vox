@@ -224,6 +224,17 @@ the person is dictating, and the mic is closed while vox speaks. `text` is at mo
 characters. `dropped` is true when the update will never be heard: the person has muted
 speech, or `speaking.enabled` is off. Needs agents allowed, like every agent call.
 
+**Speaking order.** When several replies wait, `speaking.order` (default
+`["questions", "focused", "oldest"]`) picks the next: Questions first, then the agent
+in focus (read when the reply is picked), then the oldest. A rule left out of the
+list still ends with the oldest. The speaking agent's name is shown on screen and,
+while it speaks, counts as "just spoke" for routing (`note_spoke`).
+
+**Answering aloud.** A spoken message to an agent that was not in focus when the
+keys went down carries `reply_aloud: true` in its Inbox message (`speaking.unfocused_answer_aloud`,
+on by default; never while muted or `speaking.enabled` is off). Adapters add a line
+telling the agent to answer with `vox say`; the Claude Code rules say how.
+
 `vox mute` (MCP `vox_mute`) silences every agent: what plays stops and what waits is
 dropped; updates sent while muted are dropped, not played later. `vox unmute` is the
 person's command only: there is **no** `vox_unmute` MCP tool. Mute is state kept across
