@@ -4,20 +4,16 @@ The models load in `prepare`, once at Daemon start, so a Dictation touches no ne
 Settings (threads, thresholds) are constructor parameters.
 """
 
-from array import array
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from vox.engine import SAMPLE_RATE
 from vox.models import ensure_speech_model, ensure_voice_model
+from vox.pcm import from_floats, to_floats
 
 VAD_WINDOW = 512
-
-
-def _floats(audio: bytes) -> list[float]:
-    samples = array("h")
-    samples.frombytes(audio[: len(audio) // 2 * 2])
-    return [s / 32768 for s in samples]
 
 
 class SherpaVoiceDetector:
@@ -49,20 +45,18 @@ class SherpaVoiceDetector:
         config.silero_vad.min_silence_duration = self._min_silence
         config.silero_vad.window_size = VAD_WINDOW
         config.sample_rate = SAMPLE_RATE
-        samples = _floats(audio)
+        samples = to_floats(audio)
         detector = sherpa_onnx.VoiceActivityDetector(
             config, buffer_size_in_seconds=len(samples) / SAMPLE_RATE + 1
         )
         for start in range(0, len(samples), VAD_WINDOW):
             detector.accept_waveform(samples[start : start + VAD_WINDOW])
         detector.flush()
-        kept = array("h")
+        kept: list[Any] = []
         while not detector.empty():
-            kept.extend(
-                int(max(-1.0, min(1.0, s)) * 32767) for s in detector.front.samples
-            )
+            kept.append(np.asarray(detector.front.samples, dtype=np.float32))
             detector.pop()
-        return kept.tobytes()
+        return from_floats(np.concatenate(kept)) if kept else b""
 
 
 class SherpaSpeechToText:
@@ -92,7 +86,7 @@ class SherpaSpeechToText:
     def transcribe(self, audio: bytes) -> str:
         """The text spoken in `audio`."""
         stream = self._recognizer.create_stream()
-        stream.accept_waveform(SAMPLE_RATE, _floats(audio))
+        stream.accept_waveform(SAMPLE_RATE, to_floats(audio))
         self._recognizer.decode_stream(stream)
         text: str = stream.result.text
         return text.strip()
