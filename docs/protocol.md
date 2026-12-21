@@ -1,0 +1,54 @@
+# vox protocol (preview)
+
+> **Preview.** This protocol may change until vox 1.0. The public contract is
+> `vox <command> --json` (and MCP, later). The Daemon's own socket is private.
+
+Every reply carries `"protocol": 1`, separate from the package version: additions keep
+the number, removals or changes bump it. JSON Schemas for every reply are generated
+from the code into [`schemas/`](../schemas) and checked in CI (`just schemas-check`).
+
+## Envelope
+
+Success: `{"protocol": 1, "ok": true, ...fields of the operation}`.
+
+Failure: `{"protocol": 1, "ok": false, "error": {"kind": "<kind>", "message": "<how to fix it>"}}`.
+
+On the CLI, `--json` prints the reply on stdout. A failure also exits non-zero.
+
+## `vox status --json`
+
+Daemon, mic, mute and pending Questions. Schema: [`schemas/status.json`](../schemas/status.json).
+
+```json
+{
+  "protocol": 1,
+  "ok": true,
+  "daemon": {"version": "0.3.0", "pid": 4242},
+  "uptime_seconds": 90,
+  "mic": "idle",
+  "muted": false,
+  "pending_questions": 0
+}
+```
+
+## Errors
+
+Schema: [`schemas/error.json`](../schemas/error.json). Each `message` says how to fix
+the problem; match on `kind`, not on the message.
+
+| `kind` | Meaning |
+|---|---|
+| `daemon_not_running` | No Daemon answers. Start it with `vox daemon`. Every command fails this way when no Daemon runs. |
+| `agents_not_allowed` | Agents may not do this. |
+| `mic_permission_needed` | vox has no microphone permission. |
+| `mic_busy` | The mic is in use (hand dictation only). |
+| `unknown_agent` | No agent has that name. |
+| `unknown_question` | No pending Question has that ID. |
+| `invalid_request` | The request is malformed or names no such operation. |
+
+## The local connection (private)
+
+One request line, one reply line, newline-delimited JSON; the Daemon listens only on
+this machine (a Unix socket in `$VOX_HOME`, default `~/.vox`, mode 0600; TCP on
+127.0.0.1 on Windows). Request: `{"protocol": 1, "op": "status", "args": {}}`.
+Only one Daemon runs per person: a second `vox daemon` refuses to start.
