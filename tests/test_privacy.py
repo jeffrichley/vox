@@ -29,7 +29,7 @@ NETWORK_IMPORT = re.compile(
 
 
 def test_readme_carries_the_privacy_statement() -> None:
-    readme = " ".join((ROOT / "README.md").read_text().split())
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
     assert STATEMENT in readme
 
 
@@ -37,7 +37,7 @@ def test_only_the_model_download_and_update_check_reach_the_network() -> None:
     online = {
         p.name
         for p in (ROOT / "src" / "vox").glob("*.py")
-        if NETWORK_IMPORT.search(p.read_text())
+        if NETWORK_IMPORT.search(p.read_text(encoding="utf-8"))
     }
     assert online - LOCAL_ONLY == ONLINE
 

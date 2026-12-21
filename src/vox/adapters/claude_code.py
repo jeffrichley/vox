@@ -270,10 +270,29 @@ def hook_start(event: Mapping[str, Any], env: Mapping[str, str]) -> str:
     )
 
 
+def _alive_windows(pid: int) -> bool:  # pragma: no cover
+    """Windows has no signal 0 (`os.kill` would terminate it): ask for the exit code."""
+    import ctypes  # noqa: PLC0415
+
+    process_query_limited_information = 0x1000
+    still_active = 259
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined,unused-ignore]
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == still_active
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def alive(pid: int) -> bool:
     """Whether the process `pid` still runs."""
     if sys.platform == "win32":  # pragma: no cover
-        return True  # no cheap probe; the hook's timeout ends it
+        return _alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

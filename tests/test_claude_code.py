@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -332,7 +333,7 @@ def test_wait_ends_quietly_with_no_daemon(cli: CliRunner) -> None:
 def test_wait_ends_when_the_claude_process_is_gone(
     cli: CliRunner, allowed: DaemonThread
 ) -> None:
-    dead = subprocess.Popen(["true"])  # noqa: S607
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     result = hook(cli, "wait", interactive(CLAUDE_PID=str(dead.pid)))
     assert (result.exit_code, result.stderr) == (0, "")
