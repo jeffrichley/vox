@@ -68,7 +68,7 @@ bench clips="bench/clips" out="bench-result.json":
 
 # A larger, opt-in clip set from LibriSpeech test-clean (CC BY 4.0, OpenSLR): downloads the
 # 330 MiB archive once, checks its pinned sha256 and writes a seeded sample into the
-# gitignored `cache`. Then `just bench clips=<cache>`. A second view, never the release gate.
+# gitignored `cache`. Then `just bench clips=<cache> out=bench-data-result.json`. A second view, never the release gate.
 bench-data cache=".bench-cache/librispeech":
     uv run python -m bench.dataset --cache {{cache}}
 

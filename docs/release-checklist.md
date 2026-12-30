@@ -33,7 +33,7 @@ cancels out; the absolute bars are only for the M5 Max.
 `just bench-data` downloads LibriSpeech test-clean (330 MiB, once), checks the archive
 against a pinned sha256, and writes a seeded sample of 320 clips, 40 in each five-second
 band from 0 to 40 s, into the gitignored `.bench-cache/librispeech`. Then run
-`just bench clips=.bench-cache/librispeech`: the same p50 and p90 by bucket, plus the word
+`just bench clips=.bench-cache/librispeech out=bench-data-result.json` (a different `out`, so it never replaces the result `just bench-bars` reads): the same p50 and p90 by bucket, plus the word
 error rate per bucket. test-clean has few utterances over 20 s, so the 20–40 s clips join
 consecutive utterances of one chapter, 0.3 s of silence between, texts joined.
 

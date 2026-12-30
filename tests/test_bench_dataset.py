@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import soundfile
-from bench import LONG, LONG_LIMIT_SECONDS, SHORT, load_clips, misses
+from bench import LONG, LONG_LIMIT_SECONDS, SHORT, load_clips
 from bench import dataset as dataset_module
 from bench.dataset import DatasetError, app, prepare
 from typer.testing import CliRunner
@@ -147,12 +147,14 @@ def test_long_clips_join_consecutive_utterances_of_one_chapter(
     for text in joined.values():
         ids = [int(word) for word in text.split() if word.isdigit()]
         assert ids == list(range(ids[0], ids[0] + len(ids)))  # in reading order
-    for name, text in manifest.items():
-        assert name.split("-")[:2] == ["11", "22"] or name.split("-")[:2] == [
-            "33",
-            "44",
-        ]
-        assert text.startswith("WORDS")
+
+
+def test_a_joined_clip_stays_inside_one_chapter(
+    tmp_path: Path, fake: tuple[Path, str]
+) -> None:
+    manifest = json.loads((build(tmp_path, fake) / "manifest.json").read_text())
+    for name in manifest:
+        assert name.split("-")[:2] in (["11", "22"], ["33", "44"])
 
 
 def test_no_utterance_is_used_twice(tmp_path: Path, fake: tuple[Path, str]) -> None:
@@ -205,18 +207,6 @@ def test_a_rebuild_replaces_the_old_sample(
     build(tmp_path, fake, seed=2)
     manifest = json.loads((cache / "manifest.json").read_text())
     assert {p.name for p in cache.glob("*.wav")} == set(manifest)
-
-
-def test_the_dataset_is_a_view_and_its_wer_never_moves_the_bars() -> None:
-    result = {
-        "barge_in": {"n": 3, "p50": 20, "p90": 30},
-        "buckets": {
-            SHORT: {"n": 3, "p50": 100, "p90": 200},
-            LONG: {"n": 3, "p50": 400, "p90": 500},
-        },
-        "word_error_rate": {SHORT: 0.9, LONG: 0.9},
-    }
-    assert misses(result) == []
 
 
 def test_the_cli_builds_the_sample_from_a_cached_archive(

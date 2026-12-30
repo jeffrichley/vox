@@ -2,7 +2,7 @@
 
 LibriSpeech (Panayotov, Chen, Povey, Khudanpur; ICASSP 2015) is read English speech from
 LibriVox audiobooks, released on OpenSLR (https://www.openslr.org/12/) under CC BY 4.0.
-The licence allows this use with attribution, which the README and the PR give. The
+The licence allows this use with attribution, which `docs/release-checklist.md` and the PR give. The
 audio is downloaded on demand into a gitignored cache and never committed.
 
 test-clean has 2620 utterances of 1.3 to 35 s, and only 92 of them over 20 s, too few
@@ -247,7 +247,9 @@ def build(
     except DatasetError as refusal:
         typer.echo(str(refusal))
         raise typer.Exit(1) from None
-    typer.echo(f"{count} clips in {cache}; run: just bench clips={cache}")
+    typer.echo(
+        f"{count} clips in {cache}; run: just bench clips={cache} out=bench-data-result.json"
+    )
 
 
 if __name__ == "__main__":
