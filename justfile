@@ -66,6 +66,12 @@ install-hooks:
 bench clips="bench/clips" out="bench-result.json":
     uv run python -m bench run --clips {{clips}} --out {{out}}
 
+# A larger, opt-in clip set from LibriSpeech test-clean (CC BY 4.0, OpenSLR): downloads the
+# 330 MiB archive once, checks its pinned sha256 and writes a seeded sample into the
+# gitignored `cache`. Then `just bench clips=<cache>`. A second view, never the release gate.
+bench-data cache=".bench-cache/librispeech":
+    uv run python -m bench.dataset --cache {{cache}}
+
 # Fail when `head`'s p50 is over 25% slower than `base`'s (both from `just bench`).
 bench-compare base head:
     uv run python -m bench compare {{base}} {{head}}

@@ -13,3 +13,4 @@ stress-report.xml
 dist/
 bench-result.json
 live-check-results.env
+.bench-cache/
