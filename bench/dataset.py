@@ -10,7 +10,7 @@ for the 20 to 40 s band. So the long bands are filled by joining consecutive utt
 of one chapter, with a short silence between and their texts joined in reading order.
 
 The sample is a fixed, seeded pick, a few utterances per five-second band, written as a
-clip set (`manifest.json` and 16 kHz mono WAV files) that `just bench clips=<cache>` runs.
+clip set (`manifest.json` and 16 kHz mono WAV files) that `just bench <cache>` runs.
 It is a second view next to Jeff's clips, never the release gate.
 """
 
@@ -248,7 +248,7 @@ def build(
         typer.echo(str(refusal))
         raise typer.Exit(1) from None
     typer.echo(
-        f"{count} clips in {cache}; run: just bench clips={cache} out=bench-data-result.json"
+        f"{count} clips in {cache}; run: just bench {cache} bench-data-result.json"
     )
 
 
