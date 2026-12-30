@@ -25,6 +25,7 @@ from vox.engine import (
     AccessibilityPermissionError,
     AudioIn,
     Hotkeys,
+    MicPermissionError,
     SpeechToText,
     VoiceDetector,
 )
@@ -134,7 +135,7 @@ class Console(Protocol):
         ...
 
 
-class Session:
+class Recorder:
     """Walks the lines not yet saved, one take at a time, saving each good one."""
 
     def __init__(  # noqa: PLR0913, PLR0917 - one collaborator each; bundling them hides the seams
@@ -186,14 +187,16 @@ class Session:
                     f"word error rate: {word_error_rate(line.text, heard):.0%}"
                 )
             answer = self.console.ask(self._options(line)).strip()
+            while answer and not line.asked and answer.lower() not in ("r", "s", "q"):
+                answer = self.console.ask(
+                    self._options(line)
+                ).strip()  # only the letters
             if answer.lower() == "r":
                 continue
             if answer.lower() == "s":
                 return 0
             if answer.lower() == "q":
                 raise _Quit
-            if answer and not line.asked:
-                continue  # a read line takes only the letters above
             self._save(line, audio, answer or (heard if line.asked else line.text))
             return 1
 
@@ -321,8 +324,19 @@ def audio_in_for(mic: str | None) -> AudioIn:
     return SoundDeviceAudioIn(mic)
 
 
-def build_session(folder: Path, mic: str | None) -> Session:
-    """A Session on the real mic, models and keys; loads the speech model."""
+def open_mic(mic: str | None) -> AudioIn:
+    """The real mic, open; a name that fits no mic or several, or a refusal, ends the run."""
+    audio_in = audio_in_for(mic)
+    try:
+        audio_in.open()
+    except (ValueError, MicPermissionError) as error:
+        typer.echo(f"cannot open the mic {mic or '(default)'}: {error}")
+        raise typer.Exit(1) from error
+    return audio_in
+
+
+def build_session(folder: Path, mic: str | None) -> Recorder:
+    """A Recorder on the real mic, models and keys; loads the speech model."""
     from vox.mac import MacHotkeys  # noqa: PLC0415 - the Mac's frameworks load only when recording
 
     models = vox_home() / "models"
@@ -333,11 +347,10 @@ def build_session(folder: Path, mic: str | None) -> Session:
     typer.echo("loading the speech model...")
     voice_detector.prepare()
     speech_to_text.prepare()
-    audio_in = audio_in_for(mic)
-    audio_in.open()
+    audio_in = open_mic(mic)
     console = TerminalConsole()
     taker = KeyOrEnterTaker(audio_in, MacHotkeys(), console)
-    return Session(folder, taker, voice_detector, speech_to_text, console)
+    return Recorder(folder, taker, voice_detector, speech_to_text, console)
 
 
 @app.command()

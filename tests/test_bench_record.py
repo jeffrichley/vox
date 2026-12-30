@@ -12,12 +12,17 @@ from pathlib import Path
 from typing import TextIO
 
 import pytest
+import typer
 from bench import load_clips
-from bench.record import LINES, KeyOrEnterTaker, Line, Session, app
+from bench.record import LINES, KeyOrEnterTaker, Line, Recorder, app
 from typer.testing import CliRunner
 
-from tests.helpers import FakeAudioIn, FakeSpeechToText, FakeVoiceDetector
-from vox.engine import AccessibilityPermissionError
+from tests.helpers import (
+    FakeAudioIn,
+    FakeHotkeys,
+    FakeSpeechToText,
+    FakeVoiceDetector,
+)
 
 ONE_SECOND = b"\x01\x00" * 16_000
 
@@ -65,9 +70,9 @@ def make_session(
     answers: list[str],
     heard: str = "run the tests again",
     lines: tuple[Line, ...] = (READ_A, READ_B),
-) -> tuple[Session, ScriptedConsole]:
+) -> tuple[Recorder, ScriptedConsole]:
     console = ScriptedConsole(answers=answers)
-    session = Session(
+    session = Recorder(
         folder,
         ScriptedTaker(takes),
         FakeVoiceDetector(),
@@ -141,7 +146,7 @@ def test_running_again_skips_the_lines_already_saved(tmp_path: Path) -> None:
     first, _ = make_session(tmp_path, [ONE_SECOND] * 2, ["", "q"])
     first.run()
     taker = ScriptedTaker([ONE_SECOND])
-    again = Session(
+    again = Recorder(
         tmp_path,
         taker,
         FakeVoiceDetector(),
@@ -171,6 +176,38 @@ def test_a_take_with_no_speech_is_asked_for_again_without_a_prompt(
     session.run()  # both takes heard nothing: it never offered to save, then ran dry
     assert not (tmp_path / "manifest.json").exists()
     assert console.answers == []
+
+
+def test_a_slip_of_the_key_is_taken_again_without_a_prompt(tmp_path: Path) -> None:
+    session, console = make_session(
+        tmp_path, [b"\x01\x00" * 100, ONE_SECOND], [""], lines=(READ_A,)
+    )
+    session.run()
+    assert (tmp_path / "short-1.wav").read_bytes().endswith(ONE_SECOND)
+    assert console.answers == []
+
+
+def test_stray_text_on_a_read_line_asks_again_and_saves_the_line_text(
+    tmp_path: Path,
+) -> None:
+    session, _ = make_session(tmp_path, [ONE_SECOND], ["oops", ""], lines=(READ_A,))
+    session.run()
+    assert manifest(tmp_path) == {"short-1.wav": "Run the tests again."}
+
+
+def test_a_mic_that_cannot_be_opened_ends_the_run_with_one_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import bench.record as record
+
+    class Refusing:
+        def open(self) -> None:
+            raise ValueError("Multiple input devices found for 'Mac'")
+
+    monkeypatch.setattr(record, "audio_in_for", lambda _mic: Refusing())
+    with pytest.raises(typer.Exit) as stopped:
+        record.open_mic("Mac")
+    assert stopped.value.exit_code == 1
 
 
 def test_a_take_past_forty_seconds_is_refused_and_taken_again(tmp_path: Path) -> None:
@@ -236,7 +273,7 @@ def test_the_cli_runs_a_session_on_the_folder_and_mic_it_is_given(
 
     seen: dict[str, object] = {}
 
-    def fake_build(folder: Path, mic: str | None) -> Session:
+    def fake_build(folder: Path, mic: str | None) -> Recorder:
         seen.update(folder=folder, mic=mic)
         return make_session(folder, [ONE_SECOND], [""], lines=(READ_A,))[0]
 
@@ -245,26 +282,6 @@ def test_the_cli_runs_a_session_on_the_folder_and_mic_it_is_given(
     assert result.exit_code == 0
     assert seen == {"folder": tmp_path, "mic": "MacBook"}
     assert manifest(tmp_path) == {"short-1.wav": "Run the tests again."}
-
-
-@dataclass
-class FakeHotkeys:
-    """Keys a test presses by hand."""
-
-    on_key: Callable[[str, bool], None] | None = None
-    denied: bool = False
-
-    def listen(self, on_key: Callable[[str, bool], None]) -> None:
-        if self.denied:
-            raise AccessibilityPermissionError
-        self.on_key = on_key
-
-    def stop(self) -> None:
-        self.on_key = None
-
-    def press(self, key: str, down: bool) -> None:
-        assert self.on_key
-        self.on_key(key, down)
 
 
 @pytest.fixture
@@ -294,8 +311,8 @@ def test_a_take_lasts_while_the_dictation_key_is_held(
     mic = FakeAudioIn(chunks=[ONE_SECOND])
     keys = FakeHotkeys()
     taker = KeyOrEnterTaker(mic, keys, ScriptedConsole(), stdin[0])
-    after_recording_starts(mic, lambda: keys.press("right_command", False))
-    threading.Timer(0.02, keys.press, ("right_command", True)).start()
+    after_recording_starts(mic, lambda: keys.release("right_command"))
+    threading.Timer(0.02, keys.press, ("right_command",)).start()
     assert taker.take() == ONE_SECOND
     assert not mic.recording
 
@@ -312,7 +329,7 @@ def test_other_keys_do_not_start_a_take(stdin: tuple[TextIO, int]) -> None:
     mic = FakeAudioIn(chunks=[ONE_SECOND])
     keys = FakeHotkeys()
     taker = KeyOrEnterTaker(mic, keys, ScriptedConsole(), stdin[0])
-    threading.Timer(0.02, keys.press, ("left_shift", True)).start()
+    threading.Timer(0.02, keys.press, ("left_shift",)).start()
     threading.Timer(0.1, os.write, (stdin[1], b"\n")).start()
     after_recording_starts(mic, lambda: os.write(stdin[1], b"\n"))
     taker.take()
@@ -324,7 +341,7 @@ def test_without_key_permission_enter_still_works_and_says_so(
 ) -> None:
     console = ScriptedConsole()
     mic = FakeAudioIn(chunks=[ONE_SECOND])
-    taker = KeyOrEnterTaker(mic, FakeHotkeys(denied=True), console, stdin[0])
+    taker = KeyOrEnterTaker(mic, FakeHotkeys(deny=True), console, stdin[0])
     after_recording_starts(mic, lambda: os.write(stdin[1], b"\n"))
     os.write(stdin[1], b"\n")
     assert taker.take() == ONE_SECOND
