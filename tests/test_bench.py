@@ -155,4 +155,5 @@ def test_a_replay_runs_the_whole_daemon_path_and_times_to_the_paste(
     assert out["barge_in"]["n"] == 8  # the key press cut a playing reply every time
     assert out["buckets"][LONG]["n"] == 2
     assert out["clips"]["a.wav"]["word_error_rate"] == 0
+    assert out["word_error_rate"] == {SHORT: 0, LONG: pytest.approx(1 / 3, abs=1e-3)}
     assert len(stt.heard[-1]) == 21 * 16_000 * 2
