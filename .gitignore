@@ -12,3 +12,4 @@ stress-report.xml
 .hypothesis/
 dist/
 bench-result.json
+live-check-results.env
