@@ -88,6 +88,18 @@ class AudioIn(Protocol):
         ...
 
 
+class SpeechSegmenter(Protocol):
+    """Cuts audio into speech segments as it arrives, one Dictation's worth."""
+
+    def feed(self, audio: bytes) -> list[bytes]:
+        """The speech segments that `audio` completed (a pause followed them), in order."""
+        ...
+
+    def finish(self) -> list[bytes]:
+        """The speech still open when the audio ends, empty if nobody was speaking."""
+        ...
+
+
 class VoiceDetector(Protocol):
     """Finds the speech in captured audio."""
 
@@ -101,6 +113,10 @@ class VoiceDetector(Protocol):
 
     def has_speech(self, audio: bytes) -> bool:
         """Whether someone speaks in `audio`, a window of about half a second or more."""
+        ...
+
+    def segmenter(self) -> SpeechSegmenter:
+        """A new segmenter for one Dictation, fed while the key is held."""
         ...
 
 

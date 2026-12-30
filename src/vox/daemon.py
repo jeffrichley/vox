@@ -24,6 +24,7 @@ from pydantic import BaseModel, ValidationError
 
 from vox import logs, updates, voices
 from vox.agents import Agent, AgentStore, Question
+from vox.capture import Capture
 from vox.cleanup import WORD_LIST_FILE, read_word_list
 from vox.cleanup import clean as clean_text
 from vox.connection import AlreadyListeningError, Endpoint
@@ -195,6 +196,8 @@ class Daemon:
         self._indicator_up = False
         """Whether the on-screen "listening" is up (real audio has arrived)."""
         self._watching: asyncio.Task[None] | None = None
+        self._capture: Capture | None = None
+        """The running Dictation's audio, transcribed as it is spoken."""
         self._deliveries = 0
         """Dictations being delivered now: the mic closes only after they finish."""
         self.agents = AgentStore((home or endpoint.path.parent) / "agents.sqlite3")
@@ -262,6 +265,9 @@ class Daemon:
         self.mic.open()
         self.mic.start_capture()
         dictation_id = self.dictation_id = uuid4().hex[:8]
+        self._capture = Capture(self.engine)
+        if self._loop is not None:
+            self._capture.hold()  # transcribe each pause's speech while the key is down
         if self.engine.audio_in.hearing() or self._loop is None:
             self._show_listening()
         else:
@@ -289,6 +295,9 @@ class Daemon:
     def cancel_dictation(self) -> None:
         """Drop the running Dictation and what it heard."""
         self.dictation_id = None
+        if self._capture:
+            self._capture.drop()
+            self._capture = None
         self._put_down_look()
         self.engine.audio_in.stop()
         self._hide_listening()
@@ -318,24 +327,16 @@ class Daemon:
         engine.audio_in.stop()
         self.dictation_id = None
         self._hide_listening()  # the mic is no longer listening
-        chunks = []
-        while chunk := engine.audio_in.read():
-            chunks.append(chunk)
-        audio = await asyncio.to_thread(
-            engine.voice_detector.speech_only, b"".join(chunks)
-        )
-        text = (
-            await asyncio.to_thread(engine.speech_to_text.transcribe, audio)
-            if audio
-            else ""
-        )
+        capture, self._capture = self._capture, None
+        assert capture is not None  # a running Dictation always has one
+        text, speech_bytes = await capture.release()
         text = self.clean(text)
         self.last_text = text
         took_ms = int((engine.clock.now() - began).total_seconds() * 1000)
         logger.info(
             "dictation %s ended: %d ms of speech, %d characters, took %d ms",
             dictation_id,
-            len(audio) * 1000 // (SAMPLE_RATE * 2),
+            speech_bytes * 1000 // (SAMPLE_RATE * 2),
             len(text),
             took_ms,
         )

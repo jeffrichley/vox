@@ -102,15 +102,39 @@ class FakeAudioIn:
         return self.chunks.pop(0) if self.chunks else b""
 
 
+class FakeSegmenter:
+    """Cuts a segment at the end of each fed chunk if `cut_each_chunk`, else only at the end."""
+
+    def __init__(self, detector: "FakeVoiceDetector") -> None:
+        self._detector = detector
+        self._open = b""
+
+    def feed(self, audio: bytes) -> list[bytes]:
+        self._open += audio
+        if self._detector.silent or not self._detector.cut_each_chunk:
+            return []
+        segment, self._open = self._open, b""
+        return [segment]
+
+    def finish(self) -> list[bytes]:
+        segment, self._open = self._open, b""
+        return [] if self._detector.silent or not segment else [segment]
+
+
 @dataclass
 class FakeVoiceDetector:
     """Voice detection stand-in: passes audio through, or finds none if `silent`."""
 
     silent: bool = False
+    cut_each_chunk: bool = False
+    """Whether each chunk heard ends a speech segment (a pause after it)."""
     prepared: int = 0
 
     def prepare(self) -> None:
         self.prepared += 1
+
+    def segmenter(self) -> FakeSegmenter:
+        return FakeSegmenter(self)
 
     def speech_only(self, audio: bytes) -> bytes:
         return b"" if self.silent else audio

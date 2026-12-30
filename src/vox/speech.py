@@ -4,6 +4,7 @@ The models load in `prepare`, once at Daemon start, so a Dictation touches no ne
 Settings (threads, thresholds) are constructor parameters.
 """
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,10 @@ from vox.pcm import from_floats, to_floats
 
 VAD_WINDOW = 512
 MIN_SPEECH_SECONDS = 0.25
+SPEECH_THREADS = min(12, os.cpu_count() or 4)
+"""CPU threads for the speech model: 4 took 275 ms for 18 s of audio on the M5 Max, 12 took 178."""
+MAX_DICTATION_SECONDS = 120
+"""The longest unbroken speech a segmenter's buffer holds (finished segments are taken out)."""
 
 
 class SherpaVoiceDetector:
@@ -58,6 +63,12 @@ class SherpaVoiceDetector:
             detector.accept_waveform(samples[start : start + VAD_WINDOW])
         return bool(detector.is_speech_detected())
 
+    def segmenter(self) -> "SherpaSegmenter":
+        """A segmenter for one Dictation, fed while the key is held."""
+        return SherpaSegmenter(
+            self._detector(MAX_DICTATION_SECONDS, MIN_SPEECH_SECONDS)
+        )
+
     def speech_only(self, audio: bytes) -> bytes:
         """`audio` with the silence cut out; empty if nobody spoke."""
         samples = to_floats(audio)
@@ -72,10 +83,45 @@ class SherpaVoiceDetector:
         return from_floats(np.concatenate(kept)) if kept else b""
 
 
+class SherpaSegmenter:
+    """One Dictation's audio, cut into speech segments as it is fed."""
+
+    def __init__(self, detector: Any) -> None:  # noqa: ANN401 - sherpa's object
+        """Cut with `detector`, a sherpa-onnx voice activity detector."""
+        self._detector = detector
+        self._pending = np.empty(0, dtype=np.float32)
+
+    def feed(self, audio: bytes) -> list[bytes]:
+        """The segments that `audio` completed; a partial window waits for the next call."""
+        samples = np.concatenate([self._pending, to_floats(audio)])
+        whole = len(samples) // VAD_WINDOW * VAD_WINDOW
+        self._pending = samples[whole:]
+        for start in range(0, whole, VAD_WINDOW):
+            self._detector.accept_waveform(samples[start : start + VAD_WINDOW])
+        return self._taken()
+
+    def finish(self) -> list[bytes]:
+        """The speech still open at the end of the audio."""
+        if len(self._pending):
+            self._detector.accept_waveform(self._pending)
+            self._pending = np.empty(0, dtype=np.float32)
+        self._detector.flush()
+        return self._taken()
+
+    def _taken(self) -> list[bytes]:
+        segments = []
+        while not self._detector.empty():
+            segments.append(
+                from_floats(np.asarray(self._detector.front.samples, dtype=np.float32))
+            )
+            self._detector.pop()
+        return segments
+
+
 class SherpaSpeechToText:
     """Parakeet v3 int8 through sherpa-onnx, on the CPU."""
 
-    def __init__(self, models: Path, num_threads: int = 4) -> None:
+    def __init__(self, models: Path, num_threads: int = SPEECH_THREADS) -> None:
         """Keep models under `models`; run on `num_threads` CPU threads."""
         self._models = models
         self._num_threads = num_threads

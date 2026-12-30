@@ -13,7 +13,7 @@ from bench import (
     summarise,
     word_error_rate,
 )
-from bench.__main__ import Rig, app, measure
+from bench.__main__ import ClipAudio, Rig, app, measure
 from typer.testing import CliRunner
 
 from tests.helpers import FakeSpeechToText, FakeVoiceDetector
@@ -156,3 +156,14 @@ def test_a_replay_runs_the_whole_daemon_path_and_times_to_the_paste(
     assert out["buckets"][LONG]["n"] == 2
     assert out["clips"]["a.wav"]["word_error_rate"] == 0
     assert len(stt.heard[-1]) == 21 * 16_000 * 2
+
+
+def test_a_replay_can_speak_the_clip_while_the_key_is_held(tmp_path: Path) -> None:
+    clip = load_clips(make_set(tmp_path, a=3.0))[0]
+    mic = ClipAudio(speed=5.0)
+    mic.load(clip)
+    mic.start()
+    assert mic.read() == b""  # nothing has been said yet
+    assert mic.delivered.wait(timeout=5)
+    assert mic.read() == clip.audio  # all of it, by the time the key comes up
+    mic.stop()
