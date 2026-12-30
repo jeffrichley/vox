@@ -66,6 +66,11 @@ install-hooks:
 bench clips="bench/clips" out="bench-result.json":
     uv run python -m bench run --clips {{clips}} --out {{out}}
 
+# Record the bench's 33 known-text lines into bench/clips (hold right Command, or Enter to
+# start and stop); run again to carry on. Pick a mic with `just bench-record --mic MacBook`.
+bench-record *args:
+    uv run python -m bench.record {{args}}
+
 # Fail when `head`'s p50 is over 25% slower than `base`'s (both from `just bench`).
 bench-compare base head:
     uv run python -m bench compare {{base}} {{head}}
