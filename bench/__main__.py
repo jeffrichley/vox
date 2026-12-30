@@ -41,16 +41,23 @@ from vox.speech import SherpaSpeechToText, SherpaVoiceDetector
 app = typer.Typer(add_completion=False, help="Dictation latency, key release to paste.")
 CHUNK_BYTES = 16_000 * 2  # one second of audio, as the mic hands it over
 SETTLE_SECONDS = 0.3
+DEFAULT_SPEED = 10.0
 DEFAULT_CLIPS = Path(__file__).parent / "clips"
 
 
 class ClipAudio:
     """A mic that "hears" the clip it was loaded with."""
 
-    def __init__(self) -> None:
+    def __init__(self, speed: float = 0.0) -> None:
+        """With `speed` > 0 the clip arrives as it is "spoken", `speed` times real time."""
         self.clip = b""
+        self.speed = speed
         self.recording = threading.Event()
+        self.delivered = threading.Event()
+        """Set once all of the clip has been handed over (at once, or by the feeder)."""
         self._chunks: list[bytes] = []
+        self._lock = threading.Lock()
+        self._halt = threading.Event()
 
     def load(self, clip: Clip) -> None:
         self.clip = clip.audio
@@ -62,19 +69,46 @@ class ClipAudio:
         pass
 
     def start(self) -> None:
-        self._chunks = [
+        pieces = [
             self.clip[i : i + CHUNK_BYTES]
             for i in range(0, len(self.clip), CHUNK_BYTES)
         ]
+        with self._lock:
+            self._chunks = [] if self.speed else pieces
+        self.delivered.clear()
         self.recording.set()
+        self._halt = halt = threading.Event()
+        if not self.speed:
+            self.delivered.set()
+        else:
+            threading.Thread(
+                target=self._speak, args=(pieces, halt), daemon=True
+            ).start()
+
+    def _speak(self, pieces: list[bytes], halt: threading.Event) -> None:
+        """Hand the mic's audio over a second of clip at a time, at `speed`."""
+        for piece in pieces:
+            time.sleep(len(piece) / CHUNK_BYTES / self.speed)
+            with self._lock:
+                if halt.is_set():
+                    return
+                self._chunks.append(piece)
+        self.delivered.set()
 
     def stop(self) -> None:
         self.recording.clear()
+        self._halt.set()  # a Dictation cut short stops being spoken
 
     def read(self) -> bytes:
-        return (
-            self._chunks.pop(0) if self._chunks and not self.recording.is_set() else b""
-        )
+        with self._lock:
+            if self.speed:
+                chunks, self._chunks = self._chunks, []
+                return b"".join(chunks)
+            return (
+                self._chunks.pop(0)
+                if self._chunks and not self.recording.is_set()
+                else b""
+            )
 
     def hearing(self) -> bool:
         return True  # a replayed clip is real audio from the first frame
@@ -161,8 +195,9 @@ class Rig:
         voice_detector: VoiceDetector,
         speech_to_text: SpeechToText,
         scratch: Path,
+        speed: float = 0.0,
     ) -> None:
-        self.audio = ClipAudio()
+        self.audio = ClipAudio(speed)
         self.paste = TimedPaste()
         self.keys = Keyboard()
         self.speech = TimedSpeechOut()
@@ -207,6 +242,10 @@ class Rig:
         self.keys.press("right_command", True)
         if not self.audio.recording.wait(timeout=5):
             raise TimeoutError("the Dictation did not start")
+        if not self.audio.delivered.wait(
+            timeout=120
+        ):  # the key is held while it is said
+            raise TimeoutError("the clip was not all spoken")
         released = time.perf_counter()
         self.keys.press("right_command", False)
         if not self.paste.done.wait(timeout=60):
@@ -279,7 +318,18 @@ def measure(
 def run(
     clips: Annotated[Path, typer.Option(help="A clip set folder.")] = DEFAULT_CLIPS,
     repeats: Annotated[int, typer.Option(help="Replays of each clip.")] = 8,
-    threads: Annotated[int, typer.Option(help="CPU threads for speech-to-text.")] = 4,
+    threads: Annotated[
+        int | None,
+        typer.Option(help="CPU threads for speech-to-text (default: vox's own)."),
+    ] = None,
+    speed: Annotated[
+        float,
+        typer.Option(
+            help="Speak each clip this many times faster than real time while the "
+            "key is held (0 hands it over at once); a faster hold leaves less time "
+            "to work before release, so it is the harder test."
+        ),
+    ] = DEFAULT_SPEED,
     out: Annotated[Path | None, typer.Option(help="Write the result as JSON.")] = None,
 ) -> None:
     """Replay the clips through a Daemon on the real models and report latency."""
@@ -290,8 +340,9 @@ def run(
         os.environ["VOX_CONFIG_HOME"] = str(Path(scratch) / "config")
         rig = Rig(
             SherpaVoiceDetector(models),
-            SherpaSpeechToText(models, num_threads=threads),
+            SherpaSpeechToText(models, **({"num_threads": threads} if threads else {})),
             Path(scratch),
+            speed,
         )
         rig.start()
         try:
