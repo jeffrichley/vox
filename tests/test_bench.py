@@ -117,6 +117,18 @@ def test_an_unmeasured_barge_in_misses_its_bar() -> None:
     assert misses(unmeasured)
 
 
+def test_the_dataset_is_a_view_and_its_wer_never_moves_the_bars() -> None:
+    result = {
+        "barge_in": {"n": 3, "p50": 20, "p90": 30},
+        "buckets": {
+            SHORT: {"n": 3, "p50": 100, "p90": 200},
+            LONG: {"n": 3, "p50": 400, "p90": 500},
+        },
+        "word_error_rate": {SHORT: 0.9, LONG: 0.9},
+    }
+    assert misses(result) == []
+
+
 def test_a_bucket_with_no_clips_misses_its_bar() -> None:
     assert misses({"buckets": {}})
 
@@ -155,4 +167,5 @@ def test_a_replay_runs_the_whole_daemon_path_and_times_to_the_paste(
     assert out["barge_in"]["n"] == 8  # the key press cut a playing reply every time
     assert out["buckets"][LONG]["n"] == 2
     assert out["clips"]["a.wav"]["word_error_rate"] == 0
+    assert out["word_error_rate"] == {SHORT: 0, LONG: pytest.approx(1 / 3, abs=1e-3)}
     assert len(stt.heard[-1]) == 21 * 16_000 * 2

@@ -84,8 +84,8 @@ def percentile(values: list[float], fraction: float) -> float:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
-def word_error_rate(expected: str, heard: str) -> float:
-    """Words wrong in `heard` against `expected`, as a fraction (edit distance)."""
+def word_errors(expected: str, heard: str) -> tuple[int, int]:
+    """Words wrong in `heard` against `expected` (edit distance), and words expected."""
     words = [re.findall(r"[a-z0-9']+", s.lower()) for s in (expected, heard)]
     want, got = words
     row = list(range(len(got) + 1))
@@ -93,7 +93,13 @@ def word_error_rate(expected: str, heard: str) -> float:
         prev, row[0] = row[0], i
         for j, g in enumerate(got, 1):
             prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (w != g))
-    return row[-1] / max(len(want), 1)
+    return row[-1], len(want)
+
+
+def word_error_rate(expected: str, heard: str) -> float:
+    """Words wrong in `heard` against `expected`, as a fraction (edit distance)."""
+    errors, total = word_errors(expected, heard)
+    return errors / max(total, 1)
 
 
 def summarise(samples: dict[str, list[float]]) -> dict[str, Any]:

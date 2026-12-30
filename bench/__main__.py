@@ -12,7 +12,15 @@ from typing import Annotated, Any
 
 import typer
 
-from bench import Clip, compare, load_clips, misses, summarise, word_error_rate
+from bench import (
+    Clip,
+    compare,
+    load_clips,
+    misses,
+    summarise,
+    word_error_rate,
+    word_errors,
+)
 from vox.connection import Endpoint, vox_home
 from vox.daemon import Daemon
 from vox.engine import (
@@ -236,6 +244,7 @@ def measure(
         "barge_in"
     ]
     samples: dict[str, list[float]] = {}
+    wrong: dict[str, list[int]] = {}  # per bucket: words wrong, words expected
     detail = {}
     for clip in clips:
         times = []
@@ -244,6 +253,10 @@ def measure(
             ms, text = rig.dictate(clip)
             times.append(ms)
         samples.setdefault(clip.bucket, []).extend(times)
+        errors, words = word_errors(clip.text, text)
+        total = wrong.setdefault(clip.bucket, [0, 0])
+        total[0] += errors
+        total[1] += words
         detail[clip.name] = {
             "seconds": round(clip.seconds, 1),
             "median_ms": round(sorted(times)[len(times) // 2], 1),
@@ -253,6 +266,10 @@ def measure(
     return {
         "startup_ms": round(rig.startup_ms, 1),
         "buckets": summarise(samples),
+        "word_error_rate": {
+            bucket: round(errors / max(words, 1), 3)
+            for bucket, (errors, words) in wrong.items()
+        },
         "clips": detail,
         "barge_in": barge_in,
     }
@@ -283,8 +300,10 @@ def run(
             rig.stop()
     typer.echo(f"startup {result['startup_ms']:g} ms")
     for bucket, got in result["buckets"].items():
+        error = result["word_error_rate"].get(bucket)
         typer.echo(
             f"{bucket}: p50 {got['p50']:g} ms  p90 {got['p90']:g} ms  (n={got['n']})"
+            + (f"  WER {error:.1%}" if error is not None else "")
         )
     got = result["barge_in"]
     typer.echo(
