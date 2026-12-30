@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import sys
 import threading
 import time
 import wave
@@ -287,6 +288,8 @@ def test_the_cli_runs_a_session_on_the_folder_and_mic_it_is_given(
 @pytest.fixture
 def stdin() -> Iterator[tuple[TextIO, int]]:
     """A stand-in for the terminal: a pipe whose write end the test holds."""
+    if sys.platform == "win32":
+        pytest.skip("select() on a pipe is POSIX only; the recorder runs on the Mac")
     read, write = os.pipe()
     with os.fdopen(read) as reader:
         yield reader, write
