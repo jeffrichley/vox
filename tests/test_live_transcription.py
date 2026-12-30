@@ -18,6 +18,7 @@ def _each_sample_is_a_word(fakes: FakeEngine) -> None:
         heard.append(audio)
         return " ".join(WORDS[audio[i]] for i in range(0, len(audio), 2))
 
+    # mypy forbids assigning to a method; a plain function is the simplest fake here
     fakes.speech_to_text.transcribe = transcribe  # type: ignore[method-assign]
 
 

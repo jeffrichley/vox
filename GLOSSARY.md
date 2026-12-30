@@ -28,6 +28,10 @@ _Avoid_: TTS, readout
 A running, full-duplex exchange between a person and an agent, made of **Dictations** and **Voice replies**, where either side can speak at any time.
 _Avoid_: Session, chat, call
 
+**Capture**:
+The part of a **Dictation** that reads the mic while the key is held, cuts the audio into speech segments at the person's pauses and transcribes each as it finishes, so only the last words wait for key release.
+_Avoid_: Recording, streaming
+
 **Barge-in**:
 The person starting to speak, or pressing a dictation key, during a **Voice reply**, which cuts the reply off.
 _Avoid_: Interrupt (as the term)
