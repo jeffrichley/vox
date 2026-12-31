@@ -114,7 +114,8 @@ def test_a_voice_that_cannot_speak_is_a_notice_and_the_queue_goes_on(
 ) -> None:
     daemon.fakes.speech_out.fail = "no program"
     say(cli, agent, "one")
-    wait_for(lambda: daemon.fakes.display.notices)
+    # "one" also gets a notice when it starts: wait for the one that says it failed
+    wait_for(lambda: any("no program" in n for n in daemon.fakes.display.notices))
     daemon.fakes.speech_out.fail = None
     say(cli, agent, "two")
     wait_for(lambda: daemon.fakes.speech_out.spoken)

@@ -127,7 +127,11 @@ def test_invalid_hand_edit_shows_in_status_and_keeps_last_good(
     cli: CliRunner, daemon: DaemonThread, vox_home: Path
 ) -> None:
     ok(cli, "config", "set", "speaking.voice", "alba")
-    config_file(vox_home).write_text("[[[")
+    # saved in one step: `write_text` empties the file first, and the Daemon may read
+    # that empty file, which is valid, as the last good one
+    edited = vox_home / "edited.toml"
+    edited.write_text("[[[")
+    edited.replace(config_file(vox_home))
     status = ok(cli, "status")
     assert status["settings_error"]
     assert ok(cli, "config", "get", "speaking.voice")["value"] == "alba"
