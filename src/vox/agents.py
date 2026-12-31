@@ -17,10 +17,10 @@ from vox.protocol import InboxMessage, MessageKind
 
 # The Daemon writes from its event loop, so every wait for the disk holds up every key
 # and every Surface. With the default journal each commit waits several times, and on a
-# busy Windows disk the first use of the file outlasted the client's timeout (#153).
+# busy Windows disk one request outlasted the client's timeout (#153).
 # With a write-ahead log and NORMAL, a commit does not wait: a crash of vox loses
 # nothing, a power cut can lose the last few commits but never damages the file.
-_PRAGMAS = ("PRAGMA journal_mode = WAL", "PRAGMA synchronous = NORMAL")
+_PRAGMAS = ("PRAGMA synchronous = NORMAL", "PRAGMA journal_mode = WAL")
 
 # One transaction, not one per statement.
 _SCHEMA = """
@@ -108,7 +108,7 @@ class AgentStore:
     """Agents and their messages in one SQLite file; safe to call from any thread."""
 
     def __init__(self, path: Path) -> None:
-        """Remember `path`; the file is opened (and made) on first use."""
+        """Remember `path`; the file is opened (and made) by `open`, or on first use."""
         self._path = path
         self._lock = threading.RLock()
         self._connection: sqlite3.Connection | None = None
@@ -151,6 +151,11 @@ class AgentStore:
                         " ADD COLUMN reply_aloud INTEGER NOT NULL DEFAULT 0"
                     )
         return self._connection
+
+    def open(self) -> None:
+        """Open the file (and make it) now. Blocking, on the disk: call from a thread."""
+        with self._lock:
+            _ = self._db
 
     def close(self) -> None:
         """Close the file if it was opened."""

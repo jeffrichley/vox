@@ -11,6 +11,7 @@ import concurrent.futures
 import contextlib
 import json
 import logging
+import sqlite3
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime
@@ -763,6 +764,7 @@ class Daemon:
         speaking = asyncio.create_task(self._run_speech())
         questions_task = asyncio.create_task(self._watch_questions())
         try:
+            await asyncio.to_thread(self._open_agents)
             await asyncio.to_thread(self.engine.voice_detector.prepare)
             await asyncio.to_thread(self.engine.speech_to_text.prepare)
             # A Dictation retries, so granting the permission later works.
@@ -791,6 +793,14 @@ class Daemon:
             logger.info("daemon stopped")
             unsubscribe()
             log.close()
+
+    def _open_agents(self) -> None:
+        """Open the agents file before anyone asks for it: a slow disk must not hold up
+        the loop. A file that won't open is logged; the calls that need it fail."""
+        try:
+            self.agents.open()
+        except (OSError, sqlite3.Error):
+            logger.exception("could not open the agents file")
 
     async def _finish_deliveries(self) -> None:
         """Let a Dictation being delivered finish before the mic closes."""
