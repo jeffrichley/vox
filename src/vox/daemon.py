@@ -741,6 +741,7 @@ class Daemon:
 
     async def serve(self, on_ready: Callable[[], None] | None = None) -> None:
         """Listen until `stop()`; raises DaemonAlreadyRunningError if one is up."""
+        await asyncio.to_thread(self._open_agents)
         try:
             server = await self.endpoint.listen(self._handle)
         except AlreadyListeningError as error:
@@ -764,7 +765,6 @@ class Daemon:
         speaking = asyncio.create_task(self._run_speech())
         questions_task = asyncio.create_task(self._watch_questions())
         try:
-            await asyncio.to_thread(self._open_agents)
             await asyncio.to_thread(self.engine.voice_detector.prepare)
             await asyncio.to_thread(self.engine.speech_to_text.prepare)
             # A Dictation retries, so granting the permission later works.
@@ -795,9 +795,9 @@ class Daemon:
             log.close()
 
     def _open_agents(self) -> None:
-        """Open the agents file ahead of the first request, off the loop (a slow disk).
+        """Open the agents file before listening, so no request waits on a slow disk.
 
-        A file that won't open is logged; the calls that need it fail.
+        A file that won't open is logged; the calls that need it try again, and fail.
         """
         try:
             self.agents.open()

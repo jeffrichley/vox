@@ -4,8 +4,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from tests.helpers import DaemonThread, FakeEngine, ok
+from tests.helpers import DaemonThread, FakeEngine, ok, run
 from vox.agents import AgentStore
+from vox.connection import Endpoint
 
 NORMAL = 1
 
@@ -29,13 +30,24 @@ def test_a_commit_does_not_wait_for_the_disk(
     store.close()
 
 
-def test_the_file_is_open_before_the_daemon_takes_a_request(
-    vox_home: Path, daemon: DaemonThread
+def test_the_file_is_opened_before_the_daemon_takes_requests(
+    vox_home: Path, fakes: FakeEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert (vox_home / "agents.sqlite3").exists()
+    listening: list[bool] = []
+    open_file = AgentStore.open
+
+    def opened(store: AgentStore) -> None:
+        listening.append(Endpoint.for_home(vox_home).is_listening())
+        open_file(store)
+
+    monkeypatch.setattr(AgentStore, "open", opened)
+    running = DaemonThread(vox_home, fakes)
+    running.start()
+    running.stop()
+    assert listening == [False]
 
 
-def test_a_file_that_will_not_open_leaves_the_daemon_running(
+def test_a_file_that_will_not_open_fails_only_the_calls_that_need_it(
     cli: CliRunner, vox_home: Path, fakes: FakeEngine
 ) -> None:
     (vox_home / "agents.sqlite3").mkdir()
@@ -43,8 +55,20 @@ def test_a_file_that_will_not_open_leaves_the_daemon_running(
     running.start()
     try:
         assert ok(cli, "config", "get", "speaking.voice")["value"] == "anna"
+        assert run(cli, "status")[1]["error"]["kind"] == "internal_error"
     finally:
         running.stop()
+
+
+def test_a_failed_open_is_tried_again(tmp_path: Path) -> None:
+    path = tmp_path / "agents.sqlite3"
+    path.write_bytes(b"not a database" * 100)
+    store = AgentStore(path)
+    with pytest.raises(sqlite3.DatabaseError):
+        store.open()
+    path.unlink()
+    assert store.running() == []
+    store.close()
 
 
 def test_a_file_from_before_the_write_ahead_log_keeps_its_agents(

@@ -18,8 +18,9 @@ from vox.protocol import InboxMessage, MessageKind
 # The Daemon writes from its event loop, so every wait for the disk holds up every key
 # and every Surface. With the default journal each commit waits several times, and on a
 # busy Windows disk one request outlasted the client's timeout (#153).
-# With a write-ahead log and NORMAL, a commit does not wait: a crash of vox loses
-# nothing, a power cut can lose the last few commits but never damages the file.
+# With a write-ahead log and NORMAL, only opening, closing and the rare checkpoint wait:
+# a crash of vox loses nothing, a power cut can lose the last few commits but never
+# damages the file.
 _PRAGMAS = ("PRAGMA synchronous = NORMAL", "PRAGMA journal_mode = WAL")
 
 # One transaction, not one per statement.
@@ -104,6 +105,35 @@ def _base_name(folder: str) -> str:
     return PurePath(folder).name or "agent"
 
 
+def _set_up(connection: sqlite3.Connection) -> None:
+    """Bring a file, new or from an older vox, up to the current schema."""
+    for pragma in _PRAGMAS:
+        connection.execute(pragma)
+    with connection:
+        connection.executescript(_SCHEMA)
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(questions)")
+        }
+        if "open_mic" not in columns:  # a file from before open-mic Questions
+            connection.execute(
+                "ALTER TABLE questions ADD COLUMN open_mic INTEGER NOT NULL DEFAULT 0"
+            )
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(agents)")
+        }
+        if "lineage" not in columns:  # a file from before routing
+            connection.execute(
+                "ALTER TABLE agents ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'"
+            )
+        message_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(messages)")
+        }
+        if "reply_aloud" not in message_columns:  # from before speaking order
+            connection.execute(
+                "ALTER TABLE messages ADD COLUMN reply_aloud INTEGER NOT NULL DEFAULT 0"
+            )
+
+
 class AgentStore:
     """Agents and their messages in one SQLite file; safe to call from any thread."""
 
@@ -118,38 +148,14 @@ class AgentStore:
         """The open file; callers hold the lock."""
         if self._connection is None:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._connection = sqlite3.connect(self._path, check_same_thread=False)
-            self._connection.row_factory = sqlite3.Row
-            for pragma in _PRAGMAS:
-                self._connection.execute(pragma)
-            with self._connection:
-                self._connection.executescript(_SCHEMA)
-                columns = {
-                    row["name"]
-                    for row in self._connection.execute("PRAGMA table_info(questions)")
-                }
-                if "open_mic" not in columns:  # a file from before open-mic Questions
-                    self._connection.execute(
-                        "ALTER TABLE questions"
-                        " ADD COLUMN open_mic INTEGER NOT NULL DEFAULT 0"
-                    )
-                columns = {
-                    row["name"]
-                    for row in self._connection.execute("PRAGMA table_info(agents)")
-                }
-                if "lineage" not in columns:  # a file from before routing
-                    self._connection.execute(
-                        "ALTER TABLE agents ADD COLUMN lineage TEXT NOT NULL DEFAULT '[]'"
-                    )
-                message_columns = {
-                    row["name"]
-                    for row in self._connection.execute("PRAGMA table_info(messages)")
-                }
-                if "reply_aloud" not in message_columns:  # from before speaking order
-                    self._connection.execute(
-                        "ALTER TABLE messages"
-                        " ADD COLUMN reply_aloud INTEGER NOT NULL DEFAULT 0"
-                    )
+            connection = sqlite3.connect(self._path, check_same_thread=False)
+            connection.row_factory = sqlite3.Row
+            try:
+                _set_up(connection)
+            except sqlite3.Error:
+                connection.close()  # half set up: the next use tries again
+                raise
+            self._connection = connection
         return self._connection
 
     def open(self) -> None:
