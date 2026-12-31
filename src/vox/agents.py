@@ -15,7 +15,16 @@ from uuid import uuid4
 
 from vox.protocol import InboxMessage, MessageKind
 
+# The Daemon writes from its event loop, so every wait for the disk holds up every key
+# and every Surface. With the default journal each commit waits several times, and on a
+# busy Windows disk the first use of the file outlasted the client's timeout (#153).
+# With a write-ahead log and NORMAL, a commit does not wait: a crash of vox loses
+# nothing, a power cut can lose the last few commits but never damages the file.
+_PRAGMAS = ("PRAGMA journal_mode = WAL", "PRAGMA synchronous = NORMAL")
+
+# One transaction, not one per statement.
 _SCHEMA = """
+BEGIN;
 CREATE TABLE IF NOT EXISTS agents (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -50,6 +59,7 @@ CREATE TABLE IF NOT EXISTS questions (
     state TEXT NOT NULL DEFAULT 'pending',
     open_mic INTEGER NOT NULL DEFAULT 0
 );
+COMMIT;
 """
 
 
@@ -110,6 +120,8 @@ class AgentStore:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             self._connection = sqlite3.connect(self._path, check_same_thread=False)
             self._connection.row_factory = sqlite3.Row
+            for pragma in _PRAGMAS:
+                self._connection.execute(pragma)
             with self._connection:
                 self._connection.executescript(_SCHEMA)
                 columns = {
