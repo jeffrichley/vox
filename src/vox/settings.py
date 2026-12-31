@@ -389,7 +389,9 @@ class SettingsStore:
             self.error = f"{self.path.name}: {_describe(error)}"
             return
         self.error, self.warnings = None, warnings
-        if migrated is not data:
+        # Only at start: a file read while the Daemon runs may be half saved, and writing
+        # it back would throw away the rest of the person's edit (#153).
+        if migrated is not data and not notify:
             doc = tomlkit.parse(text)
             doc["version"] = CURRENT_VERSION
             with contextlib.suppress(OSError):

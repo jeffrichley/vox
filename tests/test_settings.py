@@ -158,6 +158,15 @@ def test_file_without_version_is_migrated_to_1(path: Path) -> None:
     assert "# mine" in text
 
 
+def test_an_edit_read_while_half_saved_is_not_written_over(path: Path) -> None:
+    store = SettingsStore(path)
+    with path.open("w") as saving:  # an editor empties the file, then writes it
+        store.reload_if_changed()
+        saving.write('version = 1\n[speaking]\nvoice = "bob"\n')
+    store.reload_if_changed()
+    assert store.current.speaking.voice == "bob"
+
+
 def test_newer_file_warns_about_unknown_keys_instead_of_rejecting(
     path: Path,
 ) -> None:
