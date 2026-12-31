@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 from tests.helpers import DaemonThread, FakeEngine, ok, run
 from vox.agents import AgentStore
 from vox.connection import Endpoint
+from vox.logs import LOG_NAME
 
 NORMAL = 1
 
@@ -58,6 +59,8 @@ def test_a_file_that_will_not_open_fails_only_the_calls_that_need_it(
         assert run(cli, "status")[1]["error"]["kind"] == "internal_error"
     finally:
         running.stop()
+    log = vox_home / "logs" / LOG_NAME
+    assert "agents file" in log.read_text(encoding="utf-8")
 
 
 def test_a_failed_open_is_tried_again(tmp_path: Path) -> None:

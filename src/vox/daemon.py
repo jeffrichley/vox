@@ -741,7 +741,7 @@ class Daemon:
 
     async def serve(self, on_ready: Callable[[], None] | None = None) -> None:
         """Listen until `stop()`; raises DaemonAlreadyRunningError if one is up."""
-        await asyncio.to_thread(self._open_agents)
+        unopened = await asyncio.to_thread(self._open_agents)
         try:
             server = await self.endpoint.listen(self._handle)
         except AlreadyListeningError as error:
@@ -756,7 +756,7 @@ class Daemon:
                 log.set_level(event.new) if event.key == "daemon.log_level" else None
             )
         )
-        logger.info("daemon started (vox %s)", version("vox-core"))
+        self._log_start(unopened)
         watcher = asyncio.create_task(self._watch_settings())
         self._key_queue = asyncio.Queue()
         keys_task = asyncio.create_task(self._run_keys(self._key_queue))
@@ -794,15 +794,24 @@ class Daemon:
             unsubscribe()
             log.close()
 
-    def _open_agents(self) -> None:
+    def _open_agents(self) -> Exception | None:
         """Open the agents file before listening, so no request waits on a slow disk.
 
-        A file that won't open is logged; the calls that need it try again, and fail.
+        Returns why it won't open, if it won't: it is logged once the log is up,
+        and the calls that need the file try again, and fail.
         """
         try:
             self.agents.open()
-        except (OSError, sqlite3.Error):
-            logger.exception("could not open the agents file")
+        except (OSError, sqlite3.Error) as error:
+            return error
+        return None
+
+    @staticmethod
+    def _log_start(unopened: Exception | None) -> None:
+        """Log the start, and an agents file that failed to open before there was a log."""
+        logger.info("daemon started (vox %s)", version("vox-core"))
+        if unopened:
+            logger.error("could not open the agents file", exc_info=unopened)
 
     async def _finish_deliveries(self) -> None:
         """Let a Dictation being delivered finish before the mic closes."""
