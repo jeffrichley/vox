@@ -795,8 +795,10 @@ class Daemon:
             log.close()
 
     def _open_agents(self) -> None:
-        """Open the agents file before anyone asks for it: a slow disk must not hold up
-        the loop. A file that won't open is logged; the calls that need it fail."""
+        """Open the agents file ahead of the first request, off the loop (a slow disk).
+
+        A file that won't open is logged; the calls that need it fail.
+        """
         try:
             self.agents.open()
         except (OSError, sqlite3.Error):
