@@ -16,6 +16,7 @@ from bench import (
     Clip,
     compare,
     load_clips,
+    default_result,
     misses,
     summarise,
     word_error_rate,
@@ -330,7 +331,13 @@ def run(
             "to work before release, so it is the harder test."
         ),
     ] = DEFAULT_SPEED,
-    out: Annotated[Path | None, typer.Option(help="Write the result as JSON.")] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            help="Write the result as JSON; default bench-result.json, or the file "
+            "a downloaded set names for itself, so it never replaces that one."
+        ),
+    ] = None,
 ) -> None:
     """Replay the clips through a Daemon on the real models and report latency."""
     models = vox_home() / "models"
@@ -360,8 +367,9 @@ def run(
     typer.echo(
         f"barge-in: p50 {got['p50']:g} ms  p90 {got['p90']:g} ms  (n={got['n']})"
     )
-    if out:
-        out.write_text(json.dumps(result, indent=2))
+    out = out or default_result(clips)
+    out.write_text(json.dumps(result, indent=2))
+    typer.echo(f"result written to {out}")
 
 
 @app.command("compare")

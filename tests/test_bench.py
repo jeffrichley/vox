@@ -180,3 +180,64 @@ def test_a_replay_can_speak_the_clip_while_the_key_is_held(tmp_path: Path) -> No
     assert mic.delivered.wait(timeout=5)
     assert mic.read() == clip.audio  # all of it, by the time the key comes up
     mic.stop()
+
+
+def fake_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`bench run` on the fakes: no model is downloaded or loaded."""
+    monkeypatch.setattr("bench.__main__.ensure_voice_model", lambda _models: None)
+    monkeypatch.setattr("bench.__main__.ensure_speech_model", lambda _models: None)
+    monkeypatch.setattr(
+        "bench.__main__.SherpaVoiceDetector", lambda _models: FakeVoiceDetector()
+    )
+    monkeypatch.setattr(
+        "bench.__main__.SherpaSpeechToText",
+        lambda _models, **_: FakeSpeechToText(text="words of a"),
+    )
+
+
+def test_a_run_of_a_downloaded_set_writes_its_own_result_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_models(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "set").mkdir()
+    clips = make_set(tmp_path / "set", a=1.0)
+    (clips / "result-file").write_text("bench-other-result.json")
+    done = CliRunner().invoke(
+        app, ["run", "--clips", str(clips), "--repeats", "1", "--speed", "0"]
+    )
+    assert done.exit_code == 0
+    assert list(json.loads((tmp_path / "bench-other-result.json").read_text()))
+    assert not (tmp_path / "bench-result.json").exists()
+
+
+def test_a_run_of_any_other_set_still_writes_bench_result_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_models(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "set").mkdir()
+    clips = make_set(tmp_path / "set", a=1.0)
+    done = CliRunner().invoke(
+        app, ["run", "--clips", str(clips), "--repeats", "1", "--speed", "0"]
+    )
+    assert done.exit_code == 0
+    assert (tmp_path / "bench-result.json").exists()
+
+
+def test_an_explicit_out_wins_over_a_downloaded_sets_own_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_models(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "set").mkdir()
+    clips = make_set(tmp_path / "set", a=1.0)
+    (clips / "result-file").write_text("bench-other-result.json")
+    done = CliRunner().invoke(
+        app,
+        ["run", "--clips", str(clips), "--repeats", "1", "--speed", "0"]
+        + ["--out", str(tmp_path / "mine.json")],
+    )
+    assert done.exit_code == 0
+    assert (tmp_path / "mine.json").exists()
+    assert not (tmp_path / "bench-other-result.json").exists()

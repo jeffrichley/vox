@@ -62,9 +62,11 @@ install-hooks:
 # Dictation latency: replays clips through the whole Daemon on the real models, timed from
 # key release to paste. Downloads the models on first run. Not the gate: `just check`
 # never loads a model. `clips` is a folder with a manifest.json (bench/clips is the
-# synthetic set); `out` writes the result as JSON.
-bench clips="bench/clips" out="bench-result.json":
-    uv run python -m bench run --clips {{clips}} --out {{out}}
+# synthetic set); `out` writes the result as JSON. Without `out`, the result goes to
+# bench-result.json, or to the file a downloaded set names for itself (`bench-data`), so a
+# run of one never replaces what `bench-bars` reads. Arguments are positional: `just bench <clips> <out>`.
+bench clips="bench/clips" out="":
+    uv run python -m bench run --clips {{clips}} {{ if out == "" { "" } else { "--out " + out } }}
 
 # A larger, opt-in clip set from LibriSpeech test-clean (CC BY 4.0, OpenSLR): downloads the
 # 330 MiB archive once, checks its pinned sha256 and writes a seeded sample into the
