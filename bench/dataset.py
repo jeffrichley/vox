@@ -241,9 +241,10 @@ def pick(
 ) -> list[list[Utterance]]:
     """The seeded sample, each clip a run of consecutive utterances of one chapter.
 
-    Runs are one utterance up to the corpus's `join_from`. Past that a run grows, from each possible first
-    utterance, until it reaches the band's lower edge, and counts when it is still under
-    the upper one. No utterance is used twice. A band the corpus cannot fill stays short.
+    Below the corpus's `join_from` a run is one utterance. From there a run grows, from
+    each possible first utterance, until it reaches the band's lower edge, and counts
+    when it is still under the upper one. No utterance is used twice. A band the corpus
+    cannot fill stays short.
     """
     rng = random.Random(seed)  # a sample, not a secret
     chapters: dict[tuple[str, str], list[Utterance]] = defaultdict(list)
