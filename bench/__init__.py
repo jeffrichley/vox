@@ -75,6 +75,23 @@ def load_clips(folder: Path) -> list[Clip]:
     return clips
 
 
+RESULT_FILE = "bench-result.json"
+"""What `just bench-bars` reads, and where a run of any clip set lands by default."""
+
+RESULT_NAME_FILE = "result-file"
+"""A downloaded set writes here the result file its runs default to."""
+
+
+def default_result(folder: Path) -> Path:
+    """Where a run of the set in `folder` writes its result when `--out` is not given.
+
+    A set from `just bench-data` and its siblings names its own file, so running one
+    never replaces the `bench-result.json` that `just bench-bars` reads.
+    """
+    named = folder / RESULT_NAME_FILE
+    return Path(named.read_text().strip() if named.exists() else RESULT_FILE)
+
+
 def percentile(values: list[float], fraction: float) -> float:
     """The `fraction` (0 to 1) percentile of `values`, interpolating between ranks."""
     ordered = sorted(values)

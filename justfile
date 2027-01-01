@@ -62,15 +62,27 @@ install-hooks:
 # Dictation latency: replays clips through the whole Daemon on the real models, timed from
 # key release to paste. Downloads the models on first run. Not the gate: `just check`
 # never loads a model. `clips` is a folder with a manifest.json (bench/clips is the
-# synthetic set); `out` writes the result as JSON.
-bench clips="bench/clips" out="bench-result.json":
-    uv run python -m bench run --clips {{clips}} --out {{out}}
+# synthetic set); `out` writes the result as JSON. Without `out`, the result goes to
+# bench-result.json, or to the file a downloaded set names for itself (`bench-data`), so a
+# run of one never replaces what `bench-bars` reads. Arguments are positional: `just bench <clips> <out>`.
+bench clips="bench/clips" out="":
+    uv run python -m bench run --clips {{clips}} {{ if out == "" { "" } else { "--out " + out } }}
 
-# A larger, opt-in clip set from LibriSpeech test-clean (CC BY 4.0, OpenSLR): downloads the
-# 330 MiB archive once, checks its pinned sha256 and writes a seeded sample into the
-# gitignored `cache`. Then `just bench .bench-cache/librispeech bench-data-result.json`. A second view, never the release gate.
-bench-data cache=".bench-cache/librispeech":
-    uv run python -m bench.dataset --cache {{cache}}
+# Larger, opt-in clip sets from LibriSpeech (CC BY 4.0, OpenSLR): each downloads its
+# archive once into the gitignored .bench-cache/archives, checks its pinned sha256 and
+# writes a seeded sample into .bench-cache/<set>. A second view, never the release gate.
+# Run one with `just bench .bench-cache/<set>`; its result goes to bench-<set>-result.json.
+# test-clean (330 MiB), silences kept:
+bench-data:
+    uv run python -m bench.dataset --set librispeech --archives .bench-cache/archives
+
+# The same test-clean utterances with silences trimmed and joined, 10-40 s: no pause to cut at.
+bench-data-unbroken:
+    uv run python -m bench.dataset --set unbroken --archives .bench-cache/archives
+
+# test-other (329 MiB): the corpus's harder half, more accented and noisier speakers.
+bench-data-other:
+    uv run python -m bench.dataset --set other --archives .bench-cache/archives
 
 # Record the bench's 33 known-text lines into bench/clips (hold right Command, or Enter to
 # start and stop); run again to carry on. Pick a mic with `just bench-record --mic MacBook`.
