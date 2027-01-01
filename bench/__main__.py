@@ -15,8 +15,8 @@ import typer
 from bench import (
     Clip,
     compare,
-    load_clips,
     default_result,
+    load_clips,
     misses,
     summarise,
     word_error_rate,
